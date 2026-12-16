@@ -1,0 +1,301 @@
+import * as React from 'react'
+import { LIMITS } from '../shared/contract'
+import type { Translate } from './dsh-types'
+
+export type FeedbackTool = 'pointer' | 'pen' | 'rect' | 'text'
+
+export interface FeedbackStatus {
+  text: string
+  tone?: 'info' | 'error' | 'success'
+}
+
+export interface FeedbackOverlayProps {
+  open: boolean
+  show: boolean
+  canAnnotate: boolean
+  toggleHint?: string
+  tool: FeedbackTool
+  prompt: string
+  status: FeedbackStatus | null
+  working: boolean
+  agentPickActive: boolean
+  hasAnnotations: boolean
+  t: Translate
+  onToggle(): void
+  onTool(tool: FeedbackTool): void
+  onPromptChange(value: string): void
+  onCommitPrompt(): void
+  onClear(): void
+  onSend(): void
+  onClose(): void
+}
+
+interface IconProps {
+  size?: number
+}
+
+function Svg({ size = 18, children }: IconProps & { children: React.ReactNode }): React.ReactElement {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {children}
+    </svg>
+  )
+}
+
+function IconPointer({ size }: IconProps): React.ReactElement {
+  return (
+    <Svg size={size}>
+      <path
+        d="M4.4 3.1 15.8 8.7l-4.8 1.4-1.6 4.9z"
+        fill="currentColor"
+        stroke="currentColor"
+        strokeWidth="1.1"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  )
+}
+
+function IconPen({ size }: IconProps): React.ReactElement {
+  return (
+    <Svg size={size}>
+      <path
+        d="m13.6 3.7 2.7 2.7-8.8 8.8-3.5.9.9-3.5z"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      <path d="m12.3 5 2.7 2.7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </Svg>
+  )
+}
+
+function IconRect({ size }: IconProps): React.ReactElement {
+  return (
+    <Svg size={size}>
+      <rect x="3.8" y="4.3" width="12.4" height="11.4" rx="2" stroke="currentColor" strokeWidth="1.6" />
+    </Svg>
+  )
+}
+
+function IconText({ size }: IconProps): React.ReactElement {
+  return (
+    <Svg size={size}>
+      <path
+        d="M4.5 5.2h11M10 5.2v9.8M7.6 15h4.8"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+      />
+    </Svg>
+  )
+}
+
+function IconTrash({ size }: IconProps): React.ReactElement {
+  return (
+    <Svg size={size}>
+      <path
+        d="M4.8 6.2h10.4M8 6.2V4.4h4v1.8M6.4 6.2l.6 9.2h6l.6-9.2M8.4 8.7v4.2M11.6 8.7v4.2"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  )
+}
+
+function IconClose({ size }: IconProps): React.ReactElement {
+  return (
+    <Svg size={size}>
+      <path d="m5.2 5.2 9.6 9.6M14.8 5.2l-9.6 9.6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+    </Svg>
+  )
+}
+
+function IconCheck({ size }: IconProps): React.ReactElement {
+  return (
+    <Svg size={size}>
+      <path
+        d="m4.4 10.4 3.5 3.5 7.7-8"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  )
+}
+
+const TOOLS: Array<{ id: FeedbackTool; label: string; icon: (props: IconProps) => React.ReactElement }> = [
+  { id: 'pointer', label: 'feedback.pointer', icon: IconPointer },
+  { id: 'pen', label: 'feedback.pen', icon: IconPen },
+  { id: 'rect', label: 'feedback.rect', icon: IconRect },
+  { id: 'text', label: 'feedback.text', icon: IconText },
+]
+
+export function FeedbackOverlay({
+  open,
+  show,
+  canAnnotate,
+  toggleHint,
+  tool,
+  prompt,
+  status,
+  working,
+  agentPickActive,
+  hasAnnotations,
+  t,
+  onToggle,
+  onTool,
+  onPromptChange,
+  onCommitPrompt,
+  onClear,
+  onSend,
+  onClose,
+}: FeedbackOverlayProps): React.ReactElement {
+  const inputRef = React.useRef<HTMLInputElement | null>(null)
+  const locked = working || agentPickActive
+  const statusClass =
+    status?.tone === 'error'
+      ? 'dsh-browser-annotator-feedback-status dsh-browser-annotator-feedback-status--error'
+      : status?.tone === 'success'
+        ? 'dsh-browser-annotator-feedback-status dsh-browser-annotator-feedback-status--success'
+        : 'dsh-browser-annotator-feedback-status'
+
+  React.useEffect(() => {
+    if (!open || agentPickActive || working) return
+    inputRef.current?.focus({ preventScroll: true })
+  }, [open, agentPickActive, working])
+
+  const commitPrompt = (): void => {
+    onCommitPrompt()
+    inputRef.current?.blur()
+  }
+
+  const toggleLabel = open ? t('feedback.close') : t('feedback.annotate')
+
+  return (
+    <>
+      {show ? (
+        <button
+          type="button"
+          className="dsh-browser-annotator-feedback-toggle"
+          data-active={open}
+          aria-label={toggleLabel}
+          aria-pressed={open}
+          title={open || canAnnotate ? toggleLabel : (toggleHint ?? toggleLabel)}
+          disabled={working || (!open && !canAnnotate)}
+          onClick={onToggle}
+        >
+          <IconPointer size={19} />
+        </button>
+      ) : null}
+      {open ? (
+        <div
+          className="dsh-browser-annotator-feedback"
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || working) return
+            event.preventDefault()
+            event.stopPropagation()
+            onClose()
+          }}
+        >
+          <div className="dsh-browser-annotator-feedback-prompt" role="group" aria-label={t('feedback.promptLabel')}>
+            <input
+              ref={inputRef}
+              className="dsh-browser-annotator-feedback-prompt__input"
+              type="text"
+              value={prompt}
+              maxLength={LIMITS.maxFeedbackPromptLength}
+              aria-label={t('feedback.promptLabel')}
+              placeholder={t('feedback.promptPlaceholder')}
+              autoComplete="off"
+              disabled={locked}
+              onChange={(event) => onPromptChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  if (!locked && prompt.trim() !== '') commitPrompt()
+                } else if (event.key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  if (!working) onClose()
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="dsh-browser-annotator-feedback-prompt__save"
+              aria-label={t('feedback.savePrompt')}
+              title={t('feedback.savePrompt')}
+              disabled={locked || prompt.trim() === ''}
+              onClick={commitPrompt}
+            >
+              <IconCheck size={17} />
+            </button>
+          </div>
+          {status !== null ? (
+            <div className={statusClass} role="status" aria-live="polite">
+              {status.text}
+            </div>
+          ) : null}
+          <div className="dsh-browser-annotator-feedback-toolbar" role="toolbar" aria-label={t('feedback.tools')}>
+            {TOOLS.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                className="dsh-browser-annotator-feedback-tool"
+                data-active={tool === id}
+                aria-label={t(label)}
+                aria-pressed={tool === id}
+                title={t(label)}
+                disabled={locked}
+                onClick={() => onTool(id)}
+              >
+                <Icon size={18} />
+              </button>
+            ))}
+            <span className="dsh-browser-annotator-feedback-divider" aria-hidden="true" />
+            <button
+              type="button"
+              className="dsh-browser-annotator-feedback-tool"
+              aria-label={t('feedback.trash')}
+              title={t('feedback.trash')}
+              disabled={locked || !hasAnnotations}
+              onClick={onClear}
+            >
+              <IconTrash size={18} />
+            </button>
+            <button
+              type="button"
+              className="dsh-browser-annotator-feedback-send"
+              aria-label="Send feedback"
+              disabled={working}
+              onClick={onSend}
+            >
+              {working ? t('feedback.sending') : t('feedback.send')}
+            </button>
+            <button
+              type="button"
+              className="dsh-browser-annotator-feedback-tool"
+              aria-label={t('feedback.closeShort')}
+              title={t('feedback.closeShort')}
+              disabled={working}
+              onClick={onClose}
+            >
+              <IconClose size={18} />
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </>
+  )
+}

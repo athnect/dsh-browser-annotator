@@ -85,6 +85,22 @@ export const COPY = {
   'send.untitledPage': 'Untitled page',
   'send.quoteBodyOne': '1 item',
   'send.quoteBodyMany': '{count} items',
+  'feedback.annotate': 'Annotate page',
+  'feedback.close': 'Close annotation mode',
+  'feedback.promptLabel': 'Tell the agent what to change',
+  'feedback.promptPlaceholder': 'Tell the agent what to change',
+  'feedback.savePrompt': 'Save instruction',
+  'feedback.promptSaved': 'Instruction saved. Press Send when you are ready.',
+  'feedback.tools': 'Annotation tools',
+  'feedback.pointer': 'Select elements or drag a region',
+  'feedback.pen': 'Draw',
+  'feedback.rect': 'Rectangle',
+  'feedback.text': 'Text',
+  'feedback.trash': 'Clear annotations',
+  'feedback.send': 'Send',
+  'feedback.sending': 'Sending...',
+  'feedback.closeShort': 'Close annotations',
+  'feedback.empty': 'Add an annotation or tell the agent what to change first.',
 } as const
 
 export type CopyKey = keyof typeof COPY

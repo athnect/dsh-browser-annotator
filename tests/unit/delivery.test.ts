@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { PendingSelection } from '../../src/shared/contract'
+import { LIMITS, type PendingSelection } from '../../src/shared/contract'
 import type { FileUploadService, InputActions, SessionFace } from '../../src/client/dsh-types'
 import { addToPrompt, blobFromPngDataUrl, buildQuoteSummary, sendToSession } from '../../src/client/delivery'
 
@@ -308,5 +308,105 @@ describe('sendToSession', () => {
     expect(content[0].type).toBe('text')
     expect(content[0].text).toContain('Browser selection context (v1).')
     expect(content[0].text).not.toContain('Screenshot:')
+  })
+
+  it('sends a prompt-only instruction without capturing a screenshot', async () => {
+    const fakeSession = session({ ok: true })
+    const upload = fileUpload()
+    const captureScreenshot = vi.fn(async () => new Blob())
+    const result = await sendToSession({
+      ...base,
+      items: [],
+      instruction: 'Make the heading shorter.',
+      includeScreenshot: false,
+      session: fakeSession.value,
+      fileUpload: upload.value,
+      captureScreenshot,
+    })
+    expect(result).toEqual({ ok: true })
+    expect(captureScreenshot).not.toHaveBeenCalled()
+    expect(upload.uploadImage).not.toHaveBeenCalled()
+    expect(fakeSession.prompt).toHaveBeenCalledTimes(1)
+    expect(fakeSession.prompt.mock.calls[0]?.[0]).toEqual([
+      { type: 'text', text: 'Make the heading shorter.' },
+    ])
+  })
+
+  it('sends drawn annotations, the instruction, and a screenshot together', async () => {
+    const fakeSession = session({ ok: true })
+    const upload = fileUpload()
+    const blob = new Blob(['png-bytes'], { type: 'image/png' })
+    const captureScreenshot = vi.fn(async () => blob)
+    const result = await sendToSession({
+      ...base,
+      items: [],
+      pageTitle: 'Example Store - Checkout',
+      instruction: 'Match this spacing.',
+      visualAnnotationCount: 2,
+      includeScreenshot: true,
+      session: fakeSession.value,
+      fileUpload: upload.value,
+      captureScreenshot,
+    })
+    expect(result).toEqual({ ok: true })
+    expect(captureScreenshot).toHaveBeenCalledTimes(1)
+    expect(upload.uploadImage).toHaveBeenCalledTimes(1)
+    const [content] = fakeSession.prompt.mock.calls[0] as [
+      Array<{ type: string; text?: string; receiptId?: string }>,
+    ]
+    expect(content).toHaveLength(2)
+    expect(content[0]).toEqual({ type: 'file', receiptId: 'receipt-1' })
+    expect(content[1]?.text).toContain('Browser feedback context (v1).')
+    expect(content[1]?.text).toContain('User instruction:\nMatch this spacing.')
+    expect(content[1]?.text).toContain('Visual annotations: 2 marks are drawn on the attached screenshot.')
+    expect(content[1]?.text).toContain('Page: Example Store - Checkout')
+  })
+
+  it('refuses drawn annotations without a screenshot before uploading or prompting', async () => {
+    const fakeSession = session({ ok: true })
+    const upload = fileUpload()
+    const captureScreenshot = vi.fn(async () => new Blob())
+    expect(
+      await sendToSession({
+        ...base,
+        items: [],
+        instruction: 'Keep it.',
+        visualAnnotationCount: 1,
+        includeScreenshot: false,
+        session: fakeSession.value,
+        fileUpload: upload.value,
+        captureScreenshot,
+      }),
+    ).toEqual({ ok: false, reason: 'capture-failed' })
+    expect(captureScreenshot).not.toHaveBeenCalled()
+    expect(upload.uploadImage).not.toHaveBeenCalled()
+    expect(fakeSession.prompt).not.toHaveBeenCalled()
+  })
+
+  it('rejects an oversized instruction or invalid visual count before prompting', async () => {
+    const fakeSession = session({ ok: true })
+    const upload = fileUpload()
+    expect(
+      await sendToSession({
+        ...base,
+        items: [],
+        instruction: 'x'.repeat(LIMITS.maxFeedbackPromptLength + 1),
+        includeScreenshot: false,
+        session: fakeSession.value,
+        fileUpload: upload.value,
+      }),
+    ).toEqual({ ok: false, reason: 'context-too-large' })
+    expect(
+      await sendToSession({
+        ...base,
+        items: [],
+        instruction: 'Short',
+        visualAnnotationCount: LIMITS.maxVisualMarks + 1,
+        includeScreenshot: true,
+        session: fakeSession.value,
+        fileUpload: upload.value,
+      }),
+    ).toEqual({ ok: false, reason: 'context-too-large' })
+    expect(fakeSession.prompt).not.toHaveBeenCalled()
   })
 })

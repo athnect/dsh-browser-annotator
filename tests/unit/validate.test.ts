@@ -29,14 +29,26 @@ function pick(selectionOverrides: Record<string, unknown> = {}) {
 }
 
 describe('parseAgentDrain', () => {
-  it('accepts valid pick, ready, cancel, and error events', () => {
+  it('accepts valid pick, visual, ready, cancel, and error events', () => {
     const events = [
       { v: 1, type: 'ready' },
       { v: 1, type: 'cancel' },
       { v: 1, type: 'error', message: 'Could not inspect this page.' },
+      { v: 1, type: 'visual', count: 2 },
       pick(),
     ]
     expect(parseAgentDrain(JSON.stringify(events))).toEqual({ events, dropped: 0 })
+  })
+
+  it('rejects invalid visual counts', () => {
+    const bad = [
+      { v: 1, type: 'visual', count: -1 },
+      { v: 1, type: 'visual', count: 1.5 },
+      { v: 1, type: 'visual', count: LIMITS.maxVisualMarks + 1 },
+      { v: 1, type: 'visual', count: '2' },
+      { v: 1, type: 'visual' },
+    ]
+    expect(parseAgentDrain(JSON.stringify(bad))).toEqual({ events: [], dropped: 5 })
   })
 
   it('accepts a valid region event without element metadata', () => {

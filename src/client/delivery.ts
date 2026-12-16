@@ -1,5 +1,5 @@
-import type { PendingSelection } from '../shared/contract'
-import { formatSelectionContext } from '../shared/format'
+import { LIMITS, type PendingSelection } from '../shared/contract'
+import { formatFeedbackContext, formatSelectionContext } from '../shared/format'
 import { redactSecrets } from '../shared/redact'
 import { redactUrlForContext } from '../shared/url'
 import { COPY } from './copy'
@@ -29,6 +29,9 @@ export type SendResult = { ok: true } | { ok: false; reason: SendFailure }
 export interface SendToSessionOptions {
   items: readonly PendingSelection[]
   currentPageUrl: string
+  pageTitle?: string
+  instruction?: string
+  visualAnnotationCount?: number
   sessionId: string
   session?: SessionFace
   fileUpload?: FileUploadService
@@ -101,14 +104,54 @@ export function blobFromPngDataUrl(dataUrl: string): Blob {
 }
 
 export async function sendToSession(options: SendToSessionOptions): Promise<SendResult> {
-  const { items, currentPageUrl, sessionId, session, fileUpload, includeScreenshot, captureScreenshot, signal } = options
-  if (items.length === 0) return { ok: false, reason: 'empty' }
-  const formatted = formatSelectionContext(items, { screenshotIncluded: includeScreenshot, currentPageUrl })
-  if (!formatted.ok) return { ok: false, reason: 'context-too-large' }
+  const {
+    items,
+    currentPageUrl,
+    pageTitle,
+    instruction: rawInstruction,
+    visualAnnotationCount: rawVisualCount,
+    sessionId,
+    session,
+    fileUpload,
+    includeScreenshot,
+    captureScreenshot,
+    signal,
+  } = options
+  const instruction = (rawInstruction ?? '').trim()
+  const visualAnnotationCount = rawVisualCount ?? 0
+  if (
+    !Number.isInteger(visualAnnotationCount) ||
+    visualAnnotationCount < 0 ||
+    visualAnnotationCount > LIMITS.maxVisualMarks
+  ) {
+    return { ok: false, reason: 'context-too-large' }
+  }
+  if (instruction.length > LIMITS.maxFeedbackPromptLength) return { ok: false, reason: 'context-too-large' }
+  if (items.length === 0 && visualAnnotationCount === 0 && instruction === '') return { ok: false, reason: 'empty' }
+  const feedback = instruction !== '' || visualAnnotationCount > 0
+  let text: string
+  if (items.length === 0 && visualAnnotationCount === 0) {
+    text = instruction
+  } else {
+    const formatted = feedback
+      ? formatFeedbackContext({
+          items,
+          instruction,
+          visualAnnotationCount,
+          currentPageUrl,
+          pageTitle: pageTitle ?? '',
+          screenshotIncluded: includeScreenshot,
+        })
+      : formatSelectionContext(items, { screenshotIncluded: includeScreenshot, currentPageUrl })
+    if (!formatted.ok) return { ok: false, reason: 'context-too-large' }
+    text = formatted.text
+  }
   if (session === undefined) return { ok: false, reason: 'session-unavailable' }
+  if (visualAnnotationCount > 0 && !includeScreenshot) return { ok: false, reason: 'capture-failed' }
 
   let filePart: PromptContentPart | undefined
-  if (includeScreenshot) {
+  const attachScreenshot = includeScreenshot && (items.length > 0 || visualAnnotationCount > 0)
+  if (attachScreenshot) {
     if (captureScreenshot === undefined) return { ok: false, reason: 'capture-failed' }
     let blob: Blob | null | undefined
     try {
@@ -134,7 +177,7 @@ export async function sendToSession(options: SendToSessionOptions): Promise<Send
     filePart = { type: 'file', receiptId: uploaded.value.receiptId }
   }
 
-  const textPart: PromptContentPart = { type: 'text', text: formatted.text }
+  const textPart: PromptContentPart = { type: 'text', text }
   const content: PromptContentPart[] = filePart === undefined ? [textPart] : [filePart, textPart]
 
   let result: { ok: boolean }

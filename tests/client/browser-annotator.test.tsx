@@ -19,6 +19,16 @@ import {
 } from './browser-harness'
 
 const NEXT_URL = 'https://shop.example/next'
+const ANNOTATE = 'Annotate page'
+const CLOSE_MODE = 'Close annotation mode'
+const CLOSE_OVERLAY = 'Close annotations'
+const DRAW = 'Draw'
+const RECTANGLE = 'Rectangle'
+const TEXT_TOOL = 'Text'
+const POINTER_TOOL = 'Select elements or drag a region'
+const CLEAR_ANNOTATIONS = 'Clear annotations'
+const SEND_FEEDBACK = 'Send feedback'
+const PROMPT_LABEL = 'Tell the agent what to change'
 
 function toolCommand(
   id: string,
@@ -56,16 +66,57 @@ function connectToolBridge(harness: BrowserHarness) {
   return { registry, replies, sidebar, router }
 }
 
-function pickButton(): HTMLButtonElement {
-  return screen.getByRole('button', { name: 'Pick element' }) as HTMLButtonElement
+function rootElement(): HTMLElement {
+  const root = document.querySelector('.dsh-browser-annotator-root')
+  if (root === null) throw new Error('missing annotator root')
+  return root as HTMLElement
+}
+
+function rootAttribute(name: string): string {
+  return rootElement().getAttribute(name) ?? ''
+}
+
+function toggleButton(): HTMLButtonElement {
+  return screen.getByRole('button', { name: new RegExp(`^(${ANNOTATE}|${CLOSE_MODE})$`) }) as HTMLButtonElement
+}
+
+function promptInput(): HTMLInputElement {
+  return screen.getByRole('textbox', { name: PROMPT_LABEL }) as HTMLInputElement
+}
+
+function sendButton(): HTMLButtonElement {
+  return screen.getByRole('button', { name: SEND_FEEDBACK }) as HTMLButtonElement
+}
+
+function toolButton(name: string): HTMLButtonElement {
+  return screen.getByRole('button', { name }) as HTMLButtonElement
 }
 
 async function startReadyTab(harness: BrowserHarness): Promise<ReturnType<BrowserHarness['render']>> {
   const rendered = await startReady(harness, INITIAL_URL)
   await waitFor(() => {
-    if (pickButton().disabled) throw new Error('waiting for picking to become available')
+    if (toggleButton().disabled) throw new Error('waiting for the annotation control')
   })
   return rendered
+}
+
+async function openFeedback(harness: BrowserHarness): Promise<void> {
+  fireEvent.click(toggleButton())
+  await waitFor(() => {
+    if (rootAttribute('data-feedback-open') !== 'true') throw new Error('waiting for the feedback overlay')
+    if (harness.views[0]?.armed !== 'element') throw new Error('waiting for pointer mode')
+  })
+}
+
+async function waitForCounts(selection: number, visual: number): Promise<void> {
+  await waitFor(() => {
+    if (rootAttribute('data-selection-count') !== String(selection)) {
+      throw new Error(`waiting for selection count ${selection}`)
+    }
+    if (rootAttribute('data-visual-count') !== String(visual)) {
+      throw new Error(`waiting for visual count ${visual}`)
+    }
+  })
 }
 
 afterEach(() => {
@@ -76,193 +127,300 @@ describe('Browser annotation runtime', () => {
   it('acquires a plugin-scoped guest and configures the webview', async () => {
     const harness = createBrowserHarness()
     await startReadyTab(harness)
-    expect(harness.bridge.acquire).toHaveBeenCalledWith('dsh-browser-annotator:cwd:/mock/workspace')
+    await waitFor(() => {
+      expect(harness.bridge.acquire).toHaveBeenCalledTimes(1)
+    })
+    expect(harness.bridge.acquire.mock.calls[0]?.[0]).toBe('dsh-browser-annotator:cwd:/mock/workspace')
     const view = harness.views[0]!
     expect(view.getAttribute('name')).toBe('lease-1')
     expect(view.getAttribute('partition')).toBe('persist:annotator-test-1')
     expect(view.hasAttribute('allowpopups')).toBe(true)
     expect(view.getAttribute('data-sidebar-browser-frame')).toBe('webview')
     expect(view.clearHistory).toHaveBeenCalledTimes(1)
+    expect(toggleButton().getAttribute('aria-pressed')).toBe('false')
+    expect(screen.queryByRole('toolbar', { name: 'Annotation tools' })).toBeNull()
   })
 
-  it('keeps the batch when the composer rejects the quote', async () => {
-    const harness = createBrowserHarness({ insertQuoteResult: false })
+  it('opens the floating feedback UI from the top-right toggle and closes it again', async () => {
+    const harness = createBrowserHarness()
     await startReadyTab(harness)
-    const card = await selectViaUi(harness)
-    const comment = within(card).getByLabelText('Comment')
-    fireEvent.change(comment, { target: { value: 'Make the button wider.' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add to prompt' }))
+    const view = harness.views[0]!
+    expect(toggleButton().getAttribute('aria-label')).toBe(ANNOTATE)
 
+    await openFeedback(harness)
+    expect(rootAttribute('data-feedback-open')).toBe('true')
+    expect(toggleButton().getAttribute('aria-pressed')).toBe('true')
+    expect(toggleButton().getAttribute('aria-label')).toBe(CLOSE_MODE)
+    expect(screen.getByRole('toolbar', { name: 'Annotation tools' })).toBeTruthy()
+    expect(promptInput().placeholder).toBe(PROMPT_LABEL)
+    expect(toolButton(POINTER_TOOL).getAttribute('aria-pressed')).toBe('true')
+    expect(toolButton(DRAW).getAttribute('aria-pressed')).toBe('false')
+
+    fireEvent.click(screen.getByRole('button', { name: CLOSE_OVERLAY }))
     await waitFor(() => {
-      screen.getByText('The composer did not accept the quote.')
+      expect(rootAttribute('data-feedback-open')).toBe('false')
+      expect(view.armed).toBeNull()
     })
-    expect(harness.inputActions.insertQuote).toHaveBeenCalledTimes(1)
-    const [context, summary] = harness.inputActions.insertQuote.mock.calls[0] as [
-      string,
-      { label: string; title: string; body: string },
-    ]
-    expect(context).toContain('Browser selection context (v1).')
-    expect(context).toContain('User comment: "Make the button wider."')
-    expect(summary).toMatchObject({ label: 'Page selection', title: 'Checkout', body: '1 item' })
-    expect(screen.getAllByRole('article')).toHaveLength(1)
+    expect(screen.queryByRole('toolbar', { name: 'Annotation tools' })).toBeNull()
+    expect(toggleButton().getAttribute('aria-label')).toBe(ANNOTATE)
   })
 
-  it('sends the batch and clears it only after the prompt succeeds', async () => {
+  it('switches between pointer, pen, rectangle, and text tools', async () => {
+    const harness = createBrowserHarness()
+    await startReadyTab(harness)
+    const view = harness.views[0]!
+    await openFeedback(harness)
+
+    fireEvent.click(toolButton(DRAW))
+    await waitFor(() => {
+      expect(view.armed).toBe('pen')
+    })
+    expect(toolButton(DRAW).getAttribute('aria-pressed')).toBe('true')
+    expect(toolButton(POINTER_TOOL).getAttribute('aria-pressed')).toBe('false')
+
+    fireEvent.click(toolButton(RECTANGLE))
+    await waitFor(() => {
+      expect(view.armed).toBe('rect')
+    })
+    expect(toolButton(RECTANGLE).getAttribute('aria-pressed')).toBe('true')
+
+    fireEvent.click(toolButton(TEXT_TOOL))
+    await waitFor(() => {
+      expect(view.armed).toBe('text')
+    })
+    fireEvent.click(toolButton(POINTER_TOOL))
+    await waitFor(() => {
+      expect(view.armed).toBe('element')
+    })
+    expect(rootAttribute('data-feedback-open')).toBe('true')
+  })
+
+  it('saves the change instruction with the prompt checkmark and clears it after sending', async () => {
+    const harness = createBrowserHarness()
+    await startReadyTab(harness)
+    await openFeedback(harness)
+    expect(promptInput().maxLength).toBe(2000)
+    expect((screen.getByRole('button', { name: 'Save instruction' }) as HTMLButtonElement).disabled).toBe(true)
+
+    fireEvent.change(promptInput(), { target: { value: 'Make the primary button wider' } })
+    const save = screen.getByRole('button', { name: 'Save instruction' }) as HTMLButtonElement
+    expect(save.disabled).toBe(false)
+    fireEvent.click(save)
+    await waitFor(() => {
+      screen.getByText('Instruction saved. Press Send when you are ready.')
+    })
+    expect(promptInput().value).toBe('Make the primary button wider')
+
+    fireEvent.click(sendButton())
+    await waitFor(() => {
+      expect(harness.sessionPrompt).toHaveBeenCalledTimes(1)
+    })
+    expect(harness.fileUpload.uploadImage).not.toHaveBeenCalled()
+    expect(harness.sessionPrompt.mock.calls[0]?.[0]).toEqual([
+      { type: 'text', text: 'Make the primary button wider' },
+    ])
+    await waitFor(() => {
+      expect(promptInput().value).toBe('')
+      screen.getByText('Sent to the session.')
+    })
+  })
+
+  it('sends pointer selections with a screenshot and clears the batch only after success', async () => {
     const harness = createBrowserHarness()
     await startReadyTab(harness)
     await selectViaUi(harness)
-    fireEvent.click(screen.getByRole('button', { name: 'Send now' }))
+    fireEvent.change(promptInput(), { target: { value: 'Align this card with the summary.' } })
 
+    fireEvent.click(sendButton())
     await waitFor(() => {
       expect(harness.sessionPrompt).toHaveBeenCalledTimes(1)
     })
     const [content, mode, signal] = harness.sessionPrompt.mock.calls[0] as [
-      Array<{ type: string; text?: string }>,
+      Array<{ type: string; receiptId?: string; text?: string }>,
       string,
       AbortSignal | undefined,
     ]
     expect(mode).toBe('queue')
-    expect(content).toHaveLength(1)
-    expect(content[0]?.type).toBe('text')
-    expect(content[0]?.text).toContain('Browser selection context (v1).')
     expect(signal).toBe(harness.tab.signal)
+    expect(harness.fileUpload.uploadImage).toHaveBeenCalledTimes(1)
+    expect(content[0]).toEqual({ type: 'file', receiptId: 'receipt-1' })
+    const text = content[1]?.text ?? ''
+    expect(text).toContain('Browser feedback context (v1).')
+    expect(text).toContain('User instruction:\nAlign this card with the summary.')
+    expect(text).toContain('1. Element selection')
+    expect(text).toContain('Label: button "Place order"')
+    expect(text).toContain('User comment: (none)')
     await waitFor(() => {
+      expect(rootAttribute('data-selection-count')).toBe('0')
       screen.getByText('Sent to the session.')
-      screen.getByText('Nothing selected yet. Pick an element or drag a region on the page.')
     })
+    expect(rootAttribute('data-feedback-open')).toBe('true')
+    expect(harness.views[0]!.armed).toBe('element')
   })
 
-  it('keeps the batch when screenshot capture fails', async () => {
+  it('sends drawn annotations with the instruction and screenshot, then clears them', async () => {
     const harness = createBrowserHarness()
     await startReadyTab(harness)
-    await selectViaUi(harness)
-    harness.views[0]!.captureFails = true
-    fireEvent.click(screen.getByLabelText('Include screenshot'))
-    fireEvent.click(screen.getByRole('button', { name: 'Send now' }))
-
-    await waitFor(() => {
-      screen.getByText('The screenshot could not be captured.')
+    const view = harness.views[0]!
+    await openFeedback(harness)
+    act(() => {
+      view.emitVisual(2)
     })
-    expect(harness.sessionPrompt).not.toHaveBeenCalled()
-    expect(harness.fileUpload.uploadImage).not.toHaveBeenCalled()
-    expect(screen.getAllByRole('article')).toHaveLength(1)
-  })
+    await waitForCounts(0, 2)
+    fireEvent.change(promptInput(), { target: { value: 'Match the spacing in the highlighted areas.' } })
 
-  it('uploads the current-page screenshot and sends it with the prompt', async () => {
-    const harness = createBrowserHarness()
-    await startReadyTab(harness)
-    await selectViaUi(harness)
-    fireEvent.click(screen.getByLabelText('Include screenshot'))
-    fireEvent.click(screen.getByRole('button', { name: 'Send now' }))
-
+    fireEvent.click(sendButton())
     await waitFor(() => {
       expect(harness.sessionPrompt).toHaveBeenCalledTimes(1)
     })
+    expect(view.capturePage).toHaveBeenCalledTimes(1)
     expect(harness.fileUpload.uploadImage).toHaveBeenCalledTimes(1)
     const [content] = harness.sessionPrompt.mock.calls[0] as [
       Array<{ type: string; receiptId?: string; text?: string }>,
     ]
     expect(content[0]).toEqual({ type: 'file', receiptId: 'receipt-1' })
-    expect(content[1]?.type).toBe('text')
-    expect(content[1]?.text).toContain('Screenshot: attached for the current page')
+    const text = content[1]?.text ?? ''
+    expect(text).toContain('Browser feedback context (v1).')
+    expect(text).toContain('User instruction:\nMatch the spacing in the highlighted areas.')
+    expect(text).toContain('Visual annotations: 2 marks are drawn on the attached screenshot.')
+    expect(text).toContain('Page: Shop page')
+    expect(text).toContain(`URL: ${INITIAL_URL}`)
     await waitFor(() => {
+      expect(rootAttribute('data-visual-count')).toBe('0')
+      expect(view.visualClearCalls).toBeGreaterThan(0)
       screen.getByText('Sent to the session.')
     })
+    expect(view.armed).toBe('element')
+    expect(promptInput().value).toBe('')
   })
 
-  it('does not resend marks when a comment changes', async () => {
+  it('keeps annotations and the prompt when screenshot capture fails', async () => {
     const harness = createBrowserHarness()
     await startReadyTab(harness)
-    const card = await selectViaUi(harness)
-    await waitFor(() => {
-      if (harness.views[0]!.setMarksCalls === 0) throw new Error('waiting for marks')
+    const view = harness.views[0]!
+    await openFeedback(harness)
+    act(() => {
+      view.emitVisual(1)
     })
-    const before = harness.views[0]!.setMarksCalls
-    const comment = within(card).getByLabelText('Comment')
-    fireEvent.change(comment, { target: { value: 'A new comment' } })
+    await waitForCounts(0, 1)
+    fireEvent.change(promptInput(), { target: { value: 'Keep this feedback.' } })
+    view.captureFails = true
+
+    fireEvent.click(sendButton())
     await waitFor(() => {
-      expect((comment as HTMLTextAreaElement).value).toBe('A new comment')
+      screen.getByText('The screenshot could not be captured.')
+    })
+    expect(harness.sessionPrompt).not.toHaveBeenCalled()
+    expect(harness.fileUpload.uploadImage).not.toHaveBeenCalled()
+    expect(rootAttribute('data-visual-count')).toBe('1')
+    expect(promptInput().value).toBe('Keep this feedback.')
+    expect(rootAttribute('data-feedback-open')).toBe('true')
+    expect(view.armed).toBe('element')
+  })
+
+  it('keeps the instruction when the session rejects the message', async () => {
+    const harness = createBrowserHarness()
+    await startReadyTab(harness)
+    await openFeedback(harness)
+    harness.sessionPrompt.mockResolvedValueOnce({ ok: false })
+    fireEvent.change(promptInput(), { target: { value: 'Try again.' } })
+    fireEvent.click(sendButton())
+    await waitFor(() => {
+      screen.getByText('The message could not be sent.')
+    })
+    expect(promptInput().value).toBe('Try again.')
+    expect(rootAttribute('data-feedback-open')).toBe('true')
+  })
+
+  it('reports empty feedback without prompting or uploading', async () => {
+    const harness = createBrowserHarness()
+    await startReadyTab(harness)
+    await openFeedback(harness)
+    fireEvent.click(sendButton())
+    await waitFor(() => {
+      screen.getByText('Add an annotation or tell the agent what to change first.')
+    })
+    expect(harness.sessionPrompt).not.toHaveBeenCalled()
+    expect(harness.fileUpload.uploadImage).not.toHaveBeenCalled()
+  })
+
+  it('clears visual and pointer annotations with the trash control', async () => {
+    const harness = createBrowserHarness()
+    await startReadyTab(harness)
+    const view = harness.views[0]!
+    await selectViaUi(harness)
+    act(() => {
+      view.emitVisual(1)
+    })
+    await waitForCounts(1, 1)
+    fireEvent.change(promptInput(), { target: { value: 'Keep this instruction.' } })
+    const marksBefore = view.setMarksCalls
+    fireEvent.click(toolButton(CLEAR_ANNOTATIONS))
+    await waitForCounts(0, 0)
+    expect(view.visualClearCalls).toBe(1)
+    expect(view.setMarksCalls).toBeGreaterThan(marksBefore)
+    expect(promptInput().value).toBe('Keep this instruction.')
+    await waitFor(() => {
+      expect((screen.getByRole('button', { name: CLEAR_ANNOTATIONS }) as HTMLButtonElement).disabled).toBe(true)
+    })
+  })
+
+  it('does not resend marks while the instruction changes', async () => {
+    const harness = createBrowserHarness()
+    await startReadyTab(harness)
+    const view = harness.views[0]!
+    await selectViaUi(harness)
+    await waitFor(() => {
+      if (view.setMarksCalls === 0) throw new Error('waiting for selection marks')
+    })
+    const before = view.setMarksCalls
+    fireEvent.change(promptInput(), { target: { value: 'A new instruction' } })
+    await waitFor(() => {
+      expect(promptInput().value).toBe('A new instruction')
     })
     await act(async () => {
-      await new Promise((resolve) => window.setTimeout(resolve, 50))
+      await new Promise((resolve) => window.setTimeout(resolve, 150))
     })
-    expect(harness.views[0]!.setMarksCalls).toBe(before)
+    expect(view.setMarksCalls).toBe(before)
   })
 
-  it('starts with a closed panel, opens on the first selection, and toggles by count', async () => {
+  it('closes feedback mode with Escape while the prompt is focused', async () => {
     const harness = createBrowserHarness()
     await startReadyTab(harness)
-    expect(screen.queryByRole('region', { name: 'Selections' })).toBeNull()
-    const toggle = screen.getByRole('button', { name: 'Selections' })
-    expect(toggle.getAttribute('aria-expanded')).toBe('false')
-
-    await selectViaUi(harness)
-    expect(screen.getByRole('region', { name: 'Selections' })).toBeTruthy()
-    const countToggle = screen.getByRole('button', { name: '1 selection' })
-    expect(countToggle.getAttribute('aria-expanded')).toBe('true')
-
-    fireEvent.click(countToggle)
-    expect(screen.queryByRole('region', { name: 'Selections' })).toBeNull()
-    expect(screen.getByRole('button', { name: '1 selection' }).getAttribute('aria-expanded')).toBe('false')
-    fireEvent.click(screen.getByRole('button', { name: '1 selection' }))
-    expect(screen.getByRole('region', { name: 'Selections' })).toBeTruthy()
-  })
-
-  it('stops picking from the annotation row', async () => {
-    const harness = createBrowserHarness()
-    await startReadyTab(harness)
-    fireEvent.click(pickButton())
+    await openFeedback(harness)
+    fireEvent.keyDown(promptInput(), { key: 'Escape' })
     await waitFor(() => {
-      expect(harness.views[0]!.armed).toBe('element')
-    })
-    expect(pickButton().getAttribute('aria-pressed')).toBe('true')
-    fireEvent.click(screen.getByRole('button', { name: 'Stop picking' }))
-    await waitFor(() => {
+      expect(rootAttribute('data-feedback-open')).toBe('false')
       expect(harness.views[0]!.armed).toBeNull()
     })
-    expect(pickButton().getAttribute('aria-pressed')).toBe('false')
   })
 
-  it('disarms picking when the tab becomes hidden', async () => {
-    const harness = createBrowserHarness()
-    await startReadyTab(harness)
-    fireEvent.click(pickButton())
-    await waitFor(() => {
-      expect(harness.views[0]!.armed).toBe('element')
-    })
-    act(() => {
-      harness.setVisible(false)
-    })
-    await waitFor(() => {
-      expect(harness.views[0]!.armed).toBeNull()
-    })
-    expect(harness.views[0]!.disarmCalls).toBeGreaterThan(0)
-    expect(pickButton().getAttribute('aria-pressed')).toBe('false')
-  })
-
-  it('keeps the guest and batch when hidden and shown again', async () => {
+  it('closes feedback mode and disarms when the tab becomes hidden, keeping the batch', async () => {
     const harness = createBrowserHarness()
     await startReadyTab(harness)
     await selectViaUi(harness)
     const view = harness.views[0]!
+    expect(rootAttribute('data-selection-count')).toBe('1')
+    expect(rootAttribute('data-feedback-open')).toBe('true')
 
     act(() => {
       harness.setVisible(false)
     })
     await waitFor(() => {
-      if (view.armed !== null) throw new Error('waiting for disarm')
+      expect(view.armed).toBeNull()
+      expect(rootAttribute('data-feedback-open')).toBe('false')
     })
+    expect(rootAttribute('data-selection-count')).toBe('1')
     expect(view.isConnected).toBe(true)
-    expect(screen.getAllByRole('article')).toHaveLength(1)
 
     act(() => {
       harness.setVisible(true)
     })
     await waitFor(() => {
-      if (pickButton().disabled) throw new Error('waiting for the restored tab')
+      if (toggleButton().disabled) throw new Error('waiting for visible tab')
     })
-    expect(harness.views).toHaveLength(1)
-    expect(screen.getAllByRole('article')).toHaveLength(1)
+    expect(rootAttribute('data-selection-count')).toBe('1')
+    expect(rootAttribute('data-feedback-open')).toBe('false')
   })
 
   it('marks the tab active when it becomes visible', async () => {
@@ -353,13 +511,13 @@ describe('Browser annotation runtime', () => {
     expect(
       within(alert).getByText('The annotator did not finish starting on this page. Try Retry.'),
     ).toBeTruthy()
-    expect(pickButton().disabled).toBe(true)
+    expect(toggleButton().disabled).toBe(true)
 
     view.failInjection = false
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
     await waitFor(
       () => {
-        if (pickButton().disabled) throw new Error('waiting for retry injection')
+        if (toggleButton().disabled) throw new Error('waiting for retry injection')
       },
       { timeout: 4000 },
     )
@@ -399,7 +557,7 @@ describe('Browser annotation runtime', () => {
     })
     await waitFor(
       () => {
-        if (pickButton().disabled) throw new Error('waiting for the new page injection')
+        if (toggleButton().disabled) throw new Error('waiting for the new page injection')
       },
       { timeout: 4000 },
     )
@@ -411,44 +569,70 @@ describe('Browser annotation runtime', () => {
     await act(async () => {
       await new Promise((resolve) => window.setTimeout(resolve, 50))
     })
-    expect(pickButton().disabled).toBe(false)
+    expect(toggleButton().disabled).toBe(false)
     expect(screen.queryByRole('alert')).toBeNull()
     expect(view.injected).toBe(true)
   })
 
-  it('labels selections from another page', async () => {
+  it('closes the overlay and disarms on in-page navigation without resetting the page agent', async () => {
+    const harness = createBrowserHarness()
+    await startReadyTab(harness)
+    const view = harness.views[0]!
+    await openFeedback(harness)
+    const disarmsBefore = view.disarmCalls
+    act(() => {
+      view.emitInPageNavigation(PAGE_TWO_URL, 'Cart')
+    })
+    await waitFor(() => {
+      expect(view.armed).toBeNull()
+      expect(rootAttribute('data-feedback-open')).toBe('false')
+    })
+    expect(view.disarmCalls).toBeGreaterThan(disarmsBefore)
+    expect(agentState()).toBe('ready')
+    expect(view.injected).toBe(true)
+    expect(browserUrl()).toBe(PAGE_TWO_URL)
+    await waitFor(() => {
+      if (toggleButton().disabled) throw new Error('waiting for in-page navigation')
+    })
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('keeps the pending batch across full navigation and clears marks for the new page', async () => {
     const harness = createBrowserHarness()
     await startReadyTab(harness)
     await selectViaUi(harness)
-    expect(screen.queryByText('Other page')).toBeNull()
-
+    const view = harness.views[0]!
+    const marksBefore = view.setMarksCalls
     act(() => {
-      harness.views[0]!.emitPageNavigation(PAGE_TWO_URL)
+      view.emitPageNavigation(PAGE_TWO_URL)
     })
     await waitFor(
       () => {
-        if (pickButton().disabled) throw new Error('waiting for navigation injection')
+        if (toggleButton().disabled) throw new Error('waiting for navigation injection')
       },
       { timeout: 4000 },
     )
     await waitFor(() => {
-      screen.getByText('Other page')
+      expect(view.setMarksCalls).toBeGreaterThan(marksBefore)
     })
-    expect(screen.getAllByRole('article')).toHaveLength(1)
+    expect(rootAttribute('data-selection-count')).toBe('1')
+    expect(rootAttribute('data-feedback-open')).toBe('false')
+    expect(browserUrl()).toBe(PAGE_TWO_URL)
   })
 
-  it('routes snapshot through the tool bridge, disarms manual picking, and returns pending annotations', async () => {
+  it('routes snapshot through the tool bridge, closes feedback mode, and returns pending annotations', async () => {
     const harness = createBrowserHarness()
     const tools = connectToolBridge(harness)
     await startReadyTab(harness)
     await selectViaUi(harness)
     expect(harness.views[0]!.armed).toBe('element')
+    expect(rootAttribute('data-feedback-open')).toBe('true')
 
     await act(async () => {
       await tools.router.handleCommand(toolCommand('cmd-snapshot', 'snapshot'))
     })
     expect(harness.views[0]!.armed).toBeNull()
-    expect(pickButton().getAttribute('aria-pressed')).toBe('false')
+    expect(rootAttribute('data-feedback-open')).toBe('false')
     expect(tools.sidebar.focus).toHaveBeenCalledWith('tab-1')
     expect(tools.replies).toHaveLength(1)
     expect(tools.replies[0]).toMatchObject({
@@ -482,7 +666,7 @@ describe('Browser annotation runtime', () => {
     expect(agentState()).toBe('ready')
   })
 
-  it('completes an interactive tool pick, adds it to the batch, and returns it', async () => {
+  it('opens feedback mode for an interactive tool pick, adds the pick, and closes again', async () => {
     const harness = createBrowserHarness()
     const tools = connectToolBridge(harness)
     await startReadyTab(harness)
@@ -491,8 +675,13 @@ describe('Browser annotation runtime', () => {
     )
     await waitFor(() => {
       if (harness.views[0]!.armed !== 'region') throw new Error('waiting for interactive arm')
+      if (rootAttribute('data-feedback-open') !== 'true') throw new Error('waiting for feedback overlay')
     })
     expect(screen.getByText('An agent requested a selection; choose an element or region on the page.')).toBeTruthy()
+    expect(toolButton(DRAW).disabled).toBe(true)
+    expect(promptInput().disabled).toBe(true)
+    expect((screen.getByRole('button', { name: CLOSE_OVERLAY }) as HTMLButtonElement).disabled).toBe(false)
+
     harness.views[0]!.queue.push(
       makePickEvent({
         scope: 'region',
@@ -513,10 +702,11 @@ describe('Browser annotation runtime', () => {
         selection: { scope: 'region', comment: 'Agent region' },
       },
     })
-    expect(screen.getAllByRole('article')).toHaveLength(1)
     await waitFor(() => {
       expect(harness.views[0]!.armed).toBeNull()
+      expect(rootAttribute('data-feedback-open')).toBe('false')
     })
+    expect(rootAttribute('data-selection-count')).toBe('1')
   })
 
   it('cancels an interactive tool pick without leaving stale UI or a reply', async () => {
@@ -535,10 +725,11 @@ describe('Browser annotation runtime', () => {
     })
     expect(tools.replies).toHaveLength(0)
     expect(screen.queryByText('An agent requested a selection; choose an element or region on the page.')).toBeNull()
-    expect(screen.queryAllByRole('article')).toHaveLength(0)
     await waitFor(() => {
       expect(harness.views[0]!.armed).toBeNull()
+      expect(rootAttribute('data-feedback-open')).toBe('false')
     })
+    expect(rootAttribute('data-selection-count')).toBe('0')
   })
 
   it('resolves an interactive tool pick as browser-hidden when the tab is hidden', async () => {
@@ -565,13 +756,13 @@ describe('Browser annotation runtime', () => {
         error: expect.objectContaining({ code: 'browser-hidden' }),
       },
     ])
-    expect(screen.queryAllByRole('article')).toHaveLength(0)
+    expect(rootAttribute('data-selection-count')).toBe('0')
     await waitFor(() => {
       expect(harness.views[0]!.armed).toBeNull()
     })
   })
 
-  it('cancels an interactive tool pick from Stop picking and locks pick-mode buttons', async () => {
+  it('cancels an interactive tool pick from the close control and locks tools', async () => {
     const harness = createBrowserHarness()
     const tools = connectToolBridge(harness)
     await startReadyTab(harness)
@@ -581,11 +772,11 @@ describe('Browser annotation runtime', () => {
     await waitFor(() => {
       if (harness.views[0]!.armed !== 'element') throw new Error('waiting for interactive arm')
     })
-    expect((screen.getByRole('button', { name: 'Pick element' }) as HTMLButtonElement).disabled).toBe(true)
-    expect((screen.getByRole('button', { name: 'Pick region' }) as HTMLButtonElement).disabled).toBe(true)
-    expect((screen.getByRole('button', { name: 'Stop picking' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(toolButton(POINTER_TOOL).disabled).toBe(true)
+    expect(toolButton(DRAW).disabled).toBe(true)
+    expect(toolButton(TEXT_TOOL).disabled).toBe(true)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Stop picking' }))
+    fireEvent.click(screen.getByRole('button', { name: CLOSE_OVERLAY }))
     await act(async () => {
       await pending
     })
@@ -598,9 +789,9 @@ describe('Browser annotation runtime', () => {
       },
     ])
     expect(screen.queryByText('An agent requested a selection; choose an element or region on the page.')).toBeNull()
-    expect(screen.queryAllByRole('article')).toHaveLength(0)
     await waitFor(() => {
       expect(harness.views[0]!.armed).toBeNull()
+      expect(rootAttribute('data-feedback-open')).toBe('false')
     })
   })
 
@@ -628,10 +819,13 @@ describe('Browser annotation runtime', () => {
         error: expect.objectContaining({ code: 'cancelled' }),
       },
     ])
-    expect(screen.queryByText('An agent requested a selection; choose an element or region on the page.')).toBeNull()
+    await waitFor(() => {
+      expect(harness.views[0]!.armed).toBeNull()
+      expect(rootAttribute('data-feedback-open')).toBe('false')
+    })
   })
 
-  it('cancels an interactive tool pick before Send now sends the existing batch', async () => {
+  it('cancels an interactive tool pick before Send shares the existing batch', async () => {
     const harness = createBrowserHarness()
     const tools = connectToolBridge(harness)
     await startReadyTab(harness)
@@ -642,7 +836,7 @@ describe('Browser annotation runtime', () => {
     await waitFor(() => {
       if (harness.views[0]!.armed !== 'region') throw new Error('waiting for interactive arm')
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Send now' }))
+    fireEvent.click(sendButton())
     await act(async () => {
       await pending
     })
@@ -657,36 +851,13 @@ describe('Browser annotation runtime', () => {
         error: expect.objectContaining({ code: 'cancelled' }),
       },
     ])
+    expect(harness.fileUpload.uploadImage).toHaveBeenCalledTimes(1)
     await waitFor(() => {
       screen.getByText('Sent to the session.')
-      screen.getByText('Nothing selected yet. Pick an element or drag a region on the page.')
+      expect(rootAttribute('data-selection-count')).toBe('0')
     })
+    expect(rootAttribute('data-feedback-open')).toBe('true')
     expect(screen.queryByText('An agent requested a selection; choose an element or region on the page.')).toBeNull()
-  })
-
-  it('disarms in-page navigation without resetting the page agent', async () => {
-    const harness = createBrowserHarness()
-    await startReadyTab(harness)
-    const view = harness.views[0]!
-    fireEvent.click(pickButton())
-    await waitFor(() => {
-      expect(view.armed).toBe('element')
-    })
-    const disarmsBefore = view.disarmCalls
-    act(() => {
-      view.emitInPageNavigation(PAGE_TWO_URL, 'Cart')
-    })
-    await waitFor(() => {
-      expect(view.armed).toBeNull()
-    })
-    expect(view.disarmCalls).toBeGreaterThan(disarmsBefore)
-    expect(agentState()).toBe('ready')
-    expect(view.injected).toBe(true)
-    expect(browserUrl()).toBe(PAGE_TWO_URL)
-    await waitFor(() => {
-      if (pickButton().disabled) throw new Error('waiting for in-page navigation')
-    })
-    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('completes navigate commands that resolve through in-page navigation', async () => {

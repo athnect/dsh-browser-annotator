@@ -1,6 +1,6 @@
 export const PROTOCOL_VERSION = 1 as const
 
-export const AGENT_API_VERSION = 2 as const
+export const AGENT_API_VERSION = 3 as const
 
 export const AGENT_GLOBAL = '__DSH_BROWSER_ANNOTATOR__'
 
@@ -38,6 +38,10 @@ export const LIMITS = {
   maxPendingBridgeCommands: 8,
   maxAgentRunLength: 131_072,
   maxAgentResultLength: 1_048_576,
+  maxFeedbackPromptLength: 2000,
+  maxVisualMarks: 24,
+  maxStrokePoints: 400,
+  maxVisualTextLength: 120,
 } as const
 
 export const LOCATOR_KINDS = ['testid', 'id', 'role', 'label', 'text', 'css'] as const
@@ -62,6 +66,8 @@ export const STYLE_ALLOWLIST = [
 ] as const
 
 export type PickMode = 'element' | 'region'
+export type VisualTool = 'pen' | 'rect' | 'text'
+export type AgentTool = PickMode | VisualTool
 export type Scope = PickMode
 export type LocatorKind = (typeof LOCATOR_KINDS)[number]
 export type StyleProperty = (typeof STYLE_ALLOWLIST)[number]
@@ -131,19 +137,32 @@ export interface SelectionMark {
   rect: Rect
 }
 
+export interface VisualPoint {
+  x: number
+  y: number
+}
+
+export type VisualMark =
+  | { kind: 'stroke'; points: VisualPoint[] }
+  | { kind: 'rect'; rect: Rect }
+  | { kind: 'text'; x: number; y: number; text: string }
+
 export type PageEvent =
   | { v: 1; type: 'ready' }
   | { v: 1; type: 'pick'; selection: RawSelection }
+  | { v: 1; type: 'visual'; count: number }
   | { v: 1; type: 'cancel' }
   | { v: 1; type: 'error'; message: string }
 
 export interface AgentApi {
-  readonly version: 2
-  arm(mode: PickMode): boolean
+  readonly version: 3
+  arm(tool: AgentTool): boolean
   disarm(): void
   isArmed(): boolean
   setMarks(marks: readonly SelectionMark[]): void
   clearMarks(): void
+  clearVisual(): void
+  visualCount(): number
   drain(): string
   run(commandJson: string): string
 }

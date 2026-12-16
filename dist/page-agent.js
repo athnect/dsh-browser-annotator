@@ -2,7 +2,7 @@
 (() => {
   // src/shared/contract.ts
   var PROTOCOL_VERSION = 1;
-  var AGENT_API_VERSION = 2;
+  var AGENT_API_VERSION = 3;
   var AGENT_GLOBAL = "__DSH_BROWSER_ANNOTATOR__";
   var LIMITS = {
     maxItems: 12,
@@ -37,7 +37,11 @@
     maxBridgeBodyBytes: 1048576,
     maxPendingBridgeCommands: 8,
     maxAgentRunLength: 131072,
-    maxAgentResultLength: 1048576
+    maxAgentResultLength: 1048576,
+    maxFeedbackPromptLength: 2e3,
+    maxVisualMarks: 24,
+    maxStrokePoints: 400,
+    maxVisualTextLength: 120
   };
   var STYLE_ALLOWLIST = [
     "color",
@@ -59,26 +63,61 @@
   ];
 
   // src/page-agent/overlay.ts
+  var SVG_NS = ["http", "://www.w3.org/2000/svg"].join("");
   var FONT_FAMILY = 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
   var ACCENT = "#2563eb";
+  var ACCENT_LIGHT = "#60a5fa";
   var ACCENT_SOFT = "rgba(37, 99, 235, 0.12)";
   var ACCENT_FAINT = "rgba(37, 99, 235, 0.06)";
   var INK = "#111827";
   function makeDiv(document2) {
     return document2.createElement("div");
   }
+  function addSvg(document2, parent, tag, attributes) {
+    const element = document2.createElementNS(SVG_NS, tag);
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, String(value));
+    parent.appendChild(element);
+    return element;
+  }
+  function wrapLabel(text) {
+    const words = text.split(/\s+/).filter((word) => word !== "");
+    if (words.length === 0) return [];
+    const lines = [];
+    let current = "";
+    for (const word of words) {
+      const candidate = current === "" ? word : `${current} ${word}`;
+      if (candidate.length <= 32 || current === "") {
+        if (word.length > 32 && current === "") {
+          for (let index = 0; index < word.length && lines.length < 4; index += 32) {
+            lines.push(word.slice(index, index + 32));
+          }
+          continue;
+        }
+        current = candidate;
+        continue;
+      }
+      lines.push(current);
+      current = word;
+      if (lines.length >= 4) break;
+    }
+    if (current !== "" && lines.length < 4) lines.push(current);
+    return lines.slice(0, 4);
+  }
   var Overlay = class {
     host;
+    visualLayer;
     marksLayer;
     shieldLayer;
     shields = [];
     highlight;
     badge;
-    pill;
+    hoverLayer;
+    textInput = null;
     constructor(document2) {
       this.host = makeDiv(document2);
       this.host.setAttribute("data-dsh-browser-annotator", "");
       this.host.setAttribute("data-mark-count", "0");
+      this.host.setAttribute("data-visual-count", "0");
       this.host.setAttribute("aria-hidden", "true");
       this.host.style.position = "absolute";
       this.host.style.top = "0";
@@ -89,6 +128,15 @@
       this.host.style.pointerEvents = "none";
       this.host.style.display = "block";
       const shadow = this.host.attachShadow({ mode: "closed" });
+      this.visualLayer = document2.createElementNS(SVG_NS, "svg");
+      this.visualLayer.setAttribute("aria-hidden", "true");
+      this.visualLayer.style.position = "absolute";
+      this.visualLayer.style.top = "0";
+      this.visualLayer.style.left = "0";
+      this.visualLayer.style.width = "1px";
+      this.visualLayer.style.height = "1px";
+      this.visualLayer.style.overflow = "visible";
+      this.visualLayer.style.pointerEvents = "none";
       this.marksLayer = makeDiv(document2);
       this.marksLayer.style.position = "absolute";
       this.marksLayer.style.top = "0";
@@ -96,13 +144,13 @@
       this.marksLayer.style.width = "0";
       this.marksLayer.style.height = "0";
       this.marksLayer.style.pointerEvents = "none";
-      const hoverLayer = makeDiv(document2);
-      hoverLayer.style.position = "fixed";
-      hoverLayer.style.top = "0";
-      hoverLayer.style.left = "0";
-      hoverLayer.style.width = "100vw";
-      hoverLayer.style.height = "100vh";
-      hoverLayer.style.pointerEvents = "none";
+      this.hoverLayer = makeDiv(document2);
+      this.hoverLayer.style.position = "fixed";
+      this.hoverLayer.style.top = "0";
+      this.hoverLayer.style.left = "0";
+      this.hoverLayer.style.width = "100vw";
+      this.hoverLayer.style.height = "100vh";
+      this.hoverLayer.style.pointerEvents = "none";
       this.shieldLayer = makeDiv(document2);
       this.shieldLayer.style.position = "fixed";
       this.shieldLayer.style.top = "0";
@@ -137,38 +185,13 @@
       this.badge.style.boxShadow = "0 2px 8px rgba(0, 0, 0, 0.25)";
       this.badge.style.pointerEvents = "none";
       this.badge.style.display = "none";
-      this.pill = makeDiv(document2);
-      this.pill.style.position = "fixed";
-      this.pill.style.top = "14px";
-      this.pill.style.left = "50%";
-      this.pill.style.transform = "translateX(-50%)";
-      this.pill.style.maxWidth = "90vw";
-      this.pill.style.overflow = "hidden";
-      this.pill.style.textOverflow = "ellipsis";
-      this.pill.style.whiteSpace = "nowrap";
-      this.pill.style.padding = "8px 14px";
-      this.pill.style.borderRadius = "999px";
-      this.pill.style.backgroundColor = INK;
-      this.pill.style.color = "#ffffff";
-      this.pill.style.fontFamily = FONT_FAMILY;
-      this.pill.style.fontSize = "12px";
-      this.pill.style.lineHeight = "16px";
-      this.pill.style.boxShadow = "0 4px 14px rgba(0, 0, 0, 0.25)";
-      this.pill.style.pointerEvents = "none";
-      this.pill.style.display = "none";
-      hoverLayer.append(this.shieldLayer, this.highlight, this.badge, this.pill);
-      shadow.append(this.marksLayer, hoverLayer);
+      this.hoverLayer.append(this.shieldLayer, this.highlight, this.badge);
+      shadow.append(this.visualLayer, this.marksLayer, this.hoverLayer);
       (document2.documentElement ?? document2.body).appendChild(this.host);
     }
     setMode(mode) {
       this.hideHover();
-      if (mode === null) {
-        this.pill.style.display = "none";
-        this.setShields([]);
-        return;
-      }
-      this.pill.textContent = mode === "element" ? "Picking element - click to select; Esc to cancel" : "Picking region - drag to select; Esc to cancel";
-      this.pill.style.display = "block";
+      if (mode === null) this.setShields([]);
     }
     showHover(rect, label, dashed = false) {
       this.highlight.style.left = `${rect.x}px`;
@@ -258,7 +281,136 @@
     clearMarks() {
       this.setMarks([]);
     }
+    setVisualMarks(marks) {
+      const document2 = this.host.ownerDocument;
+      this.visualLayer.replaceChildren();
+      let count = 0;
+      for (const mark of marks) {
+        if (mark.kind === "stroke") {
+          const points = mark.points.filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y));
+          if (points.length === 0) continue;
+          const stable = points.length === 1 ? [points[0], { x: points[0].x + 0.1, y: points[0].y + 0.1 }] : points;
+          const coordinates = stable.map((point) => `${point.x},${point.y}`).join(" ");
+          addSvg(document2, this.visualLayer, "polyline", {
+            points: coordinates,
+            fill: "none",
+            stroke: "#ffffff",
+            "stroke-width": 6,
+            "stroke-linecap": "round",
+            "stroke-linejoin": "round",
+            opacity: 0.85
+          });
+          addSvg(document2, this.visualLayer, "polyline", {
+            points: coordinates,
+            fill: "none",
+            stroke: ACCENT,
+            "stroke-width": 3,
+            "stroke-linecap": "round",
+            "stroke-linejoin": "round"
+          });
+        } else if (mark.kind === "rect") {
+          const { rect } = mark;
+          if (![rect.x, rect.y, rect.width, rect.height].every((value) => Number.isFinite(value))) continue;
+          const x = Math.min(rect.x, rect.x + rect.width);
+          const y = Math.min(rect.y, rect.y + rect.height);
+          const width = Math.abs(rect.width);
+          const height = Math.abs(rect.height);
+          addSvg(document2, this.visualLayer, "rect", {
+            x,
+            y,
+            width,
+            height,
+            rx: 4,
+            fill: "none",
+            stroke: "#ffffff",
+            "stroke-width": 5,
+            opacity: 0.85
+          });
+          addSvg(document2, this.visualLayer, "rect", {
+            x,
+            y,
+            width,
+            height,
+            rx: 4,
+            fill: ACCENT_SOFT,
+            stroke: ACCENT,
+            "stroke-width": 2.5
+          });
+        } else {
+          const text = mark.text.trim();
+          if (text === "" || !Number.isFinite(mark.x) || !Number.isFinite(mark.y)) continue;
+          const lines = wrapLabel(text);
+          if (lines.length === 0) continue;
+          const width = Math.min(280, Math.max(48, Math.max(...lines.map((line) => line.length)) * 7.2 + 20));
+          const height = lines.length * 17 + 12;
+          addSvg(document2, this.visualLayer, "rect", {
+            x: mark.x,
+            y: mark.y,
+            width,
+            height,
+            rx: 8,
+            fill: INK,
+            "fill-opacity": 0.95,
+            stroke: ACCENT_LIGHT,
+            "stroke-width": 1.5
+          });
+          const label = addSvg(document2, this.visualLayer, "text", {
+            x: mark.x + 10,
+            y: mark.y + 20,
+            fill: "#ffffff",
+            "font-family": FONT_FAMILY,
+            "font-size": 13,
+            "font-weight": 500
+          });
+          lines.forEach((line, index) => {
+            if (index === 0) {
+              label.textContent = line;
+            } else {
+              const span = addSvg(document2, label, "tspan", { x: mark.x + 10, dy: 17 });
+              span.textContent = line;
+            }
+          });
+        }
+        count += 1;
+      }
+      this.host.setAttribute("data-visual-count", String(count));
+    }
+    openTextInput(clientX, clientY, maxLength) {
+      this.closeTextInput();
+      const document2 = this.host.ownerDocument;
+      const input = document2.createElement("input");
+      input.type = "text";
+      input.maxLength = maxLength;
+      input.setAttribute("aria-label", "Annotation text");
+      input.placeholder = "Type a label and press Enter";
+      input.style.position = "fixed";
+      input.style.left = `${Math.min(Math.max(8, clientX), Math.max(8, window.innerWidth - 220))}px`;
+      input.style.top = `${Math.min(Math.max(8, clientY + 10), Math.max(8, window.innerHeight - 42))}px`;
+      input.style.width = "208px";
+      input.style.height = "32px";
+      input.style.padding = "0 10px";
+      input.style.border = `1px solid ${ACCENT_LIGHT}`;
+      input.style.borderRadius = "8px";
+      input.style.background = INK;
+      input.style.color = "#ffffff";
+      input.style.fontFamily = FONT_FAMILY;
+      input.style.fontSize = "13px";
+      input.style.lineHeight = "30px";
+      input.style.boxShadow = "0 6px 18px rgba(0, 0, 0, 0.35)";
+      input.style.outline = "none";
+      input.style.pointerEvents = "auto";
+      this.hoverLayer.appendChild(input);
+      this.textInput = input;
+      input.focus({ preventScroll: true });
+      return input;
+    }
+    closeTextInput() {
+      if (this.textInput === null) return;
+      this.textInput.remove();
+      this.textInput = null;
+    }
     dispose() {
+      this.closeTextInput();
       this.host.remove();
     }
   };
@@ -1447,6 +1599,17 @@
       height: rect.height
     };
   }
+  function toDocumentPoint(point) {
+    return {
+      x: point.x + finiteOr2(window.scrollX, 0),
+      y: point.y + finiteOr2(window.scrollY, 0)
+    };
+  }
+  function clampTextPosition(point) {
+    const maxX = Math.max(0, finiteOr2(window.scrollX, 0) + window.innerWidth - 260);
+    const maxY = Math.max(0, finiteOr2(window.scrollY, 0) + window.innerHeight - 48);
+    return { x: Math.min(Math.max(0, point.x), maxX), y: Math.min(Math.max(0, point.y), maxY) };
+  }
   function pageInfo() {
     return {
       url: window.location.href,
@@ -1530,6 +1693,11 @@
     let armed = false;
     let mode = null;
     let drag = null;
+    let dragMoved = false;
+    let visualDrag = null;
+    let activeVisual = null;
+    const visualMarks = [];
+    let textEditing = null;
     let lastPointer = null;
     let hoverFrame = 0;
     let shieldFrame = 0;
@@ -1551,6 +1719,52 @@
         y: clamp(finiteOr2(event.clientY, 0), 0, Math.max(0, window.innerHeight))
       };
     }
+    function documentPoint(event) {
+      return toDocumentPoint(pointerPoint(event));
+    }
+    function visualLimitReached() {
+      return visualMarks.length >= LIMITS.maxVisualMarks;
+    }
+    function emitVisualCap() {
+      emit({ v: PROTOCOL_VERSION, type: "error", message: "Annotation limit reached." });
+    }
+    function emitVisualCount() {
+      emit({ v: PROTOCOL_VERSION, type: "visual", count: visualMarks.length });
+    }
+    function renderVisuals() {
+      overlay.setVisualMarks(activeVisual === null ? visualMarks : [...visualMarks, activeVisual]);
+    }
+    function finishTextEditing(state, commit) {
+      if (state.closed) return;
+      state.closed = true;
+      if (textEditing === state) textEditing = null;
+      const value = state.input.value.replace(/\s+/g, " ").trim().slice(0, LIMITS.maxVisualTextLength);
+      overlay.closeTextInput();
+      if (armed) overlay.setShieldsInteractive(true);
+      if (!commit || value === "") return;
+      if (visualLimitReached()) {
+        emitVisualCap();
+        return;
+      }
+      const position = clampTextPosition({ x: state.x, y: state.y });
+      visualMarks.push({ kind: "text", x: position.x, y: position.y, text: value });
+      emitVisualCount();
+      renderVisuals();
+    }
+    function openTextEditor(event) {
+      if (visualLimitReached()) {
+        emitVisualCap();
+        return;
+      }
+      const point = documentPoint(event);
+      const input = overlay.openTextInput(event.clientX, event.clientY, LIMITS.maxVisualTextLength);
+      const state = { input, x: point.x, y: point.y, closed: false };
+      textEditing = state;
+      overlay.setShieldsInteractive(false);
+      input.addEventListener("blur", () => {
+        if (textEditing === state) finishTextEditing(state, true);
+      });
+    }
     function resetHoverCache() {
       hoveredElement = null;
       hoveredLabel = "";
@@ -1569,10 +1783,7 @@
     }
     function refreshHover() {
       if (!armed) return;
-      if (mode !== "element" || lastPointer === null) {
-        overlay.hideHover();
-        return;
-      }
+      if (mode !== "element" || lastPointer === null || dragMoved) return;
       const element = hitTest(lastPointer.x, lastPointer.y, overlay);
       if (element === null) {
         overlay.hideHover();
@@ -1639,14 +1850,19 @@
       overlay.showHover(rect, `Region ${Math.round(rect.width)}x${Math.round(rect.height)}`, true);
     }
     function pauseForCapture() {
+      if (textEditing !== null) finishTextEditing(textEditing, false);
+      visualDrag = null;
+      activeVisual = null;
       armed = false;
       mode = null;
       drag = null;
+      dragMoved = false;
       lastPointer = null;
       cancelHoverFrame();
       resetHoverCache();
       stopShieldTracking();
       overlay.setMode(null);
+      renderVisuals();
     }
     function stop(emitCancel) {
       if (!armed) return;
@@ -1654,15 +1870,22 @@
       if (emitCancel) emit({ v: PROTOCOL_VERSION, type: "cancel" });
     }
     function arm(nextMode) {
-      if (nextMode !== "element" && nextMode !== "region") return false;
+      if (nextMode !== "element" && nextMode !== "region" && nextMode !== "pen" && nextMode !== "rect" && nextMode !== "text") {
+        return false;
+      }
+      if (textEditing !== null) finishTextEditing(textEditing, false);
       if (!armed) queue.length = 0;
       armed = true;
       mode = nextMode;
       drag = null;
+      dragMoved = false;
+      visualDrag = null;
+      activeVisual = null;
       lastPointer = null;
       resetHoverCache();
       overlay.setMode(nextMode);
       startShieldTracking();
+      renderVisuals();
       return true;
     }
     function disarm() {
@@ -1694,20 +1917,61 @@
     }
     const onPointerDown = (event) => {
       if (!armed) return;
+      if (textEditing !== null) {
+        if (event.target === overlay.host) return;
+        finishTextEditing(textEditing, true);
+        suppress(event);
+        return;
+      }
       suppress(event);
       if (event.button !== 0) return;
+      if (mode === "pen" || mode === "rect") {
+        if (visualLimitReached()) {
+          emitVisualCap();
+          return;
+        }
+        const point = documentPoint(event);
+        visualDrag = { kind: mode, start: point, current: point, points: [point] };
+        activeVisual = mode === "pen" ? { kind: "stroke", points: [point] } : { kind: "rect", rect: { x: point.x, y: point.y, width: 0, height: 0 } };
+        renderVisuals();
+        return;
+      }
+      if (mode === "text") {
+        openTextEditor(event);
+        return;
+      }
       if (mode === "region") {
         const point = pointerPoint(event);
         drag = { start: point, current: point };
         updateRegionPreview();
       } else {
-        lastPointer = { x: event.clientX, y: event.clientY };
+        const point = pointerPoint(event);
+        drag = { start: point, current: point };
+        dragMoved = false;
+        lastPointer = point;
         refreshHover();
       }
     };
     const onPointerMove = (event) => {
       if (!armed) return;
+      if (textEditing !== null) return;
       suppress(event);
+      if (visualDrag !== null) {
+        const point2 = documentPoint(event);
+        visualDrag.current = point2;
+        if (visualDrag.kind === "pen") {
+          const last = visualDrag.points[visualDrag.points.length - 1];
+          if (visualDrag.points.length < LIMITS.maxStrokePoints && Math.hypot(point2.x - last.x, point2.y - last.y) >= 2) {
+            visualDrag.points.push(point2);
+          }
+          activeVisual = { kind: "stroke", points: visualDrag.points.slice() };
+        } else {
+          activeVisual = { kind: "rect", rect: rectFromPoints(visualDrag.start, point2) };
+        }
+        renderVisuals();
+        return;
+      }
+      if (mode === "pen" || mode === "rect" || mode === "text") return;
       if (mode === "region") {
         if (drag === null) return;
         drag.current = pointerPoint(event);
@@ -1715,14 +1979,49 @@
         scheduleShieldSync();
         return;
       }
-      lastPointer = { x: event.clientX, y: event.clientY };
+      const point = pointerPoint(event);
+      if (drag !== null) {
+        drag.current = point;
+        if (!dragMoved && Math.hypot(point.x - drag.start.x, point.y - drag.start.y) >= 6) dragMoved = true;
+        if (dragMoved) {
+          const rect = rectFromPoints(drag.start, point);
+          overlay.showHover(rect, `Region ${Math.round(rect.width)}x${Math.round(rect.height)}`, true);
+          scheduleShieldSync();
+          return;
+        }
+      }
+      lastPointer = point;
       scheduleHover();
       scheduleShieldSync();
     };
     const onPointerUp = (event) => {
       if (!armed) return;
+      if (textEditing !== null) return;
       suppress(event);
       if (event.button !== 0 && event.pointerType !== "touch") return;
+      if (visualDrag !== null) {
+        const finished = visualDrag;
+        visualDrag = null;
+        activeVisual = null;
+        if (finished.kind === "pen") {
+          const point2 = documentPoint(event);
+          const last = finished.points[finished.points.length - 1];
+          if (finished.points.length < LIMITS.maxStrokePoints && Math.hypot(point2.x - last.x, point2.y - last.y) >= 1) {
+            finished.points.push(point2);
+          }
+          visualMarks.push({ kind: "stroke", points: finished.points });
+          emitVisualCount();
+        } else {
+          const rect = rectFromPoints(finished.start, documentPoint(event));
+          if (rect.width >= 4 && rect.height >= 4) {
+            visualMarks.push({ kind: "rect", rect });
+            emitVisualCount();
+          }
+        }
+        renderVisuals();
+        return;
+      }
+      if (mode === "pen" || mode === "rect" || mode === "text") return;
       if (mode === "region") {
         const finished = drag;
         drag = null;
@@ -1733,24 +2032,65 @@
         }
         return;
       }
-      lastPointer = { x: event.clientX, y: event.clientY };
+      const point = pointerPoint(event);
+      if (drag !== null && dragMoved) {
+        const finished = drag;
+        drag = null;
+        dragMoved = false;
+        overlay.hideHover();
+        const rect = rectFromPoints(finished.start, point);
+        if (rect.width >= 4 && rect.height >= 4) emitRegionPick(rect);
+        scheduleHover();
+        return;
+      }
+      drag = null;
+      dragMoved = false;
+      lastPointer = point;
       const element = hitTest(event.clientX, event.clientY, overlay);
       if (element !== null) emitElementPick(element);
       scheduleHover();
     };
     const onPointerCancel = () => {
       if (!armed) return;
+      if (visualDrag !== null) {
+        visualDrag = null;
+        activeVisual = null;
+        renderVisuals();
+        return;
+      }
       drag = null;
+      dragMoved = false;
       overlay.hideHover();
     };
     const onSuppressOnly = (event) => {
+      if (textEditing !== null && event.target === overlay.host) return;
       if (armed) suppress(event);
     };
     const onKeyDown = (event) => {
+      if (textEditing !== null) {
+        if (event.key === "Escape") {
+          suppress(event);
+          finishTextEditing(textEditing, false);
+          return;
+        }
+        if (event.key === "Enter") {
+          suppress(event);
+          finishTextEditing(textEditing, true);
+          return;
+        }
+        return;
+      }
       if (!armed || event.key !== "Escape") return;
       suppress(event);
+      if (visualDrag !== null) {
+        visualDrag = null;
+        activeVisual = null;
+        renderVisuals();
+        return;
+      }
       if (drag !== null) {
         drag = null;
+        dragMoved = false;
         overlay.hideHover();
         return;
       }
@@ -1759,14 +2099,29 @@
     const onScrollOrResize = () => {
       if (!armed) return;
       scheduleShieldSync();
+      if (visualDrag !== null) {
+        renderVisuals();
+        return;
+      }
       if (mode === "region") {
         if (drag !== null) updateRegionPreview();
+        return;
+      }
+      if (mode === "element") {
+        if (drag !== null && dragMoved) updateRegionPreview();
+        else scheduleHover();
         return;
       }
       scheduleHover();
     };
     const onBlur = () => {
+      if (visualDrag !== null) {
+        visualDrag = null;
+        activeVisual = null;
+        renderVisuals();
+      }
       drag = null;
+      dragMoved = false;
       lastPointer = null;
       cancelHoverFrame();
       resetHoverCache();
@@ -1800,6 +2155,17 @@
     function clearMarks() {
       overlay.clearMarks();
     }
+    function clearVisual() {
+      if (textEditing !== null) finishTextEditing(textEditing, false);
+      visualMarks.length = 0;
+      visualDrag = null;
+      activeVisual = null;
+      renderVisuals();
+      emitVisualCount();
+    }
+    function visualCount() {
+      return visualMarks.length;
+    }
     function drain() {
       if (armed) syncIframeShields();
       const payload = JSON.stringify(queue);
@@ -1811,6 +2177,8 @@
       pauseForCapture();
       cancelHoverFrame();
       toolSurface.clearRefs();
+      if (textEditing !== null) finishTextEditing(textEditing, false);
+      visualMarks.length = 0;
       overlay.dispose();
       queue.length = 0;
       if (globalScope[AGENT_GLOBAL] === api) delete globalScope[AGENT_GLOBAL];
@@ -1822,6 +2190,8 @@
       isArmed: () => armed,
       setMarks,
       clearMarks,
+      clearVisual,
+      visualCount,
       drain,
       run: (commandJson) => {
         if (typeof commandJson !== "string" || commandJson.length > LIMITS.maxAgentRunLength) {

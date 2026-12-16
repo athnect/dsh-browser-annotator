@@ -21,7 +21,7 @@ import type {
 } from '../../src/client/dsh-types'
 import type { BrowserTabExecutor } from '../../src/client/bridge'
 import type { DesktopBrowserReservationLike } from '../../src/client/guest-lease'
-import type { PageEvent, PickMode, RawSelection } from '../../src/shared/contract'
+import type { AgentTool, PageEvent, RawSelection } from '../../src/shared/contract'
 
 export const INITIAL_URL = 'https://shop.example/checkout'
 export const PAGE_TWO_URL = 'https://shop.example/cart'
@@ -34,10 +34,13 @@ export interface FakeWebview extends HTMLElement {
   injected: boolean
   failInjection: boolean
   captureFails: boolean
-  armed: PickMode | null
-  armedCalls: PickMode[]
+  armed: AgentTool | null
+  armedCalls: AgentTool[]
   disarmCalls: number
   setMarksCalls: number
+  visualClearCalls: number
+  visualCount: number
+  emitVisual(count: number): void
   runHandler: ((command: Record<string, unknown>) => unknown) | null
   deferProbes: number
   pendingProbes: Array<(value: number) => void>
@@ -137,6 +140,8 @@ function fakeWebview(
   view.armedCalls = []
   view.disarmCalls = 0
   view.setMarksCalls = 0
+  view.visualClearCalls = 0
+  view.visualCount = 0
   view.runHandler = null
   view.deferProbes = 0
   view.pendingProbes = []
@@ -222,6 +227,11 @@ function fakeWebview(
     view.dispatchEvent(new Event('render-process-gone'))
   }
 
+  view.emitVisual = (count: number) => {
+    view.visualCount = count
+    view.queue.push({ v: 1, type: 'visual', count })
+  }
+
   view.loadURL = vi.fn(async (nextUrl: string) => {
     view.loadURLs.push(nextUrl)
     if (!autoNavigate) return
@@ -234,7 +244,7 @@ function fakeWebview(
     if (code.includes('page-agent-stub')) {
       if (view.failInjection) return 0
       view.injected = true
-      return 2
+      return 3
     }
     if (code.includes('api.version')) {
       if (view.deferProbes > 0) {
@@ -243,7 +253,7 @@ function fakeWebview(
           view.pendingProbes.push(resolve)
         })
       }
-      return view.injected ? 2 : 0
+      return view.injected ? 3 : 0
     }
     if (code.includes('api.run(')) {
       const match = /api\.run\(("(?:\\.|[^"\\])*")\)/.exec(code)
@@ -263,9 +273,15 @@ function fakeWebview(
       return JSON.stringify(defaultRun(command, view))
     }
     if (code.includes('api.drain')) return JSON.stringify(view.queue.splice(0))
+    if (code.includes('api.clearVisual')) {
+      view.visualClearCalls += 1
+      view.visualCount = 0
+      return true
+    }
+    if (code.includes('api.visualCount')) return view.visualCount
     if (code.includes('api.arm(')) {
-      const match = /api\.arm\(("(?:element|region)")\)/.exec(code)
-      const mode = match === null ? null : (JSON.parse(match[1]!) as PickMode)
+      const match = /api\.arm\(("(?:element|region|pen|rect|text)")\)/.exec(code)
+      const mode = match === null ? null : (JSON.parse(match[1]!) as AgentTool)
       view.armed = mode
       if (mode !== null) view.armedCalls.push(mode)
       return true
@@ -584,17 +600,15 @@ export function makePickEvent(overrides: Partial<RawSelection> = {}): PageEvent 
   return { v: 1, type: 'pick', selection: makeSelection(overrides) }
 }
 
-export async function selectViaUi(harness: BrowserHarness, event: PageEvent = makePickEvent()): Promise<HTMLElement> {
-  const pickButton = screen.getByRole('button', { name: 'Pick element' })
-  fireEvent.click(pickButton)
+export async function selectViaUi(harness: BrowserHarness, event: PageEvent = makePickEvent()): Promise<void> {
+  fireEvent.click(screen.getByRole('button', { name: COPY['feedback.annotate'] }))
   await waitFor(() => {
     if (harness.views[0]?.armed !== 'element') throw new Error('waiting for arm')
   })
   harness.views[0]!.queue.push(event)
-  let card: HTMLElement | null = null
   await waitFor(() => {
-    card = screen.getAllByRole('article')[0] ?? null
-    if (card === null) throw new Error('waiting for a selection card')
+    if (document.querySelector('[data-selection-count]')?.getAttribute('data-selection-count') !== '1') {
+      throw new Error('waiting for a pending selection')
+    }
   })
-  return card!
 }

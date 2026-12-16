@@ -270,7 +270,7 @@ export const STYLES = `
 .dsh-browser-annotator-loading {
   position: absolute;
   top: 8px;
-  right: 8px;
+  right: 58px;
   z-index: 3;
   padding: 4px 8px;
   border-radius: 999px;
@@ -671,5 +671,288 @@ export const STYLES = `
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.dsh-browser-annotator-feedback-toggle {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 16;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 50%;
+  background: rgba(17, 24, 39, 0.94);
+  color: #60a5fa;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, transform 120ms ease;
+}
+
+.dsh-browser-annotator-feedback-toggle:hover:not(:disabled) {
+  background: rgba(31, 41, 55, 0.98);
+  color: #93c5fd;
+}
+
+.dsh-browser-annotator-feedback-toggle[data-active="true"] {
+  background: #2563eb;
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.dsh-browser-annotator-feedback-toggle[data-active="true"]:hover:not(:disabled) {
+  background: #1d4ed8;
+  color: #ffffff;
+}
+
+.dsh-browser-annotator-feedback-toggle:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.dsh-browser-annotator-feedback-toggle:focus-visible,
+.dsh-browser-annotator-feedback-prompt__save:focus-visible,
+.dsh-browser-annotator-feedback-tool:focus-visible,
+.dsh-browser-annotator-feedback-send:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+.dsh-browser-annotator-feedback {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  pointer-events: none;
+}
+
+.dsh-browser-annotator-feedback-prompt {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 58px;
+  max-width: 480px;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 4px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  background: rgba(17, 24, 39, 0.94);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.dsh-browser-annotator-feedback-prompt:focus-within {
+  border-color: #60a5fa;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28), 0 0 0 2px rgba(96, 165, 250, 0.25);
+}
+
+.dsh-browser-annotator-feedback-prompt__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: #f9fafb;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.2;
+}
+
+.dsh-browser-annotator-feedback-prompt__input::placeholder {
+  color: #a3adbd;
+  opacity: 1;
+}
+
+.dsh-browser-annotator-feedback-prompt__input:disabled {
+  color: #9ca3af;
+}
+
+.dsh-browser-annotator-feedback-prompt__save {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #f9fafb;
+  cursor: pointer;
+}
+
+.dsh-browser-annotator-feedback-prompt__save:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.dsh-browser-annotator-feedback-prompt__save:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.dsh-browser-annotator-feedback-status {
+  position: absolute;
+  left: 50%;
+  bottom: 76px;
+  z-index: 16;
+  max-width: calc(100% - 32px);
+  padding: 6px 12px;
+  transform: translateX(-50%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background: rgba(17, 24, 39, 0.92);
+  color: #e5e7eb;
+  font-size: 11px;
+  line-height: 1.35;
+  text-align: center;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.26);
+  pointer-events: none;
+}
+
+.dsh-browser-annotator-feedback-status--error {
+  border-color: rgba(248, 113, 113, 0.5);
+  color: #fecaca;
+}
+
+.dsh-browser-annotator-feedback-status--success {
+  border-color: rgba(74, 222, 128, 0.4);
+  color: #bbf7d0;
+}
+
+.dsh-browser-annotator-feedback-toolbar {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  z-index: 16;
+  max-width: calc(100% - 16px);
+  padding: 5px 6px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  transform: translateX(-50%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  background: rgba(17, 24, 39, 0.96);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+}
+
+.dsh-browser-annotator-feedback-tool {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #d1d5db;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.dsh-browser-annotator-feedback-tool:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.dsh-browser-annotator-feedback-tool[data-active="true"] {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.dsh-browser-annotator-feedback-tool[data-active="true"]:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.dsh-browser-annotator-feedback-tool:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.dsh-browser-annotator-feedback-divider {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.dsh-browser-annotator-feedback-send {
+  flex: none;
+  height: 36px;
+  margin-left: 2px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: #374151;
+  color: #ffffff;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.dsh-browser-annotator-feedback-send:hover:not(:disabled) {
+  background: #4b5563;
+}
+
+.dsh-browser-annotator-feedback-send:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+@media (max-width: 520px) {
+  .dsh-browser-annotator-feedback-toggle {
+    top: 8px;
+    right: 8px;
+    width: 36px;
+    height: 36px;
+  }
+
+  .dsh-browser-annotator-feedback-prompt {
+    top: 8px;
+    left: 8px;
+    right: 52px;
+    height: 42px;
+    padding-left: 12px;
+  }
+
+  .dsh-browser-annotator-feedback-toolbar {
+    bottom: 8px;
+    padding: 4px;
+    gap: 0;
+  }
+
+  .dsh-browser-annotator-feedback-tool {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+  }
+
+  .dsh-browser-annotator-feedback-send {
+    height: 32px;
+    padding: 0 10px;
+  }
+
+  .dsh-browser-annotator-feedback-status {
+    bottom: 64px;
+  }
 }
 `

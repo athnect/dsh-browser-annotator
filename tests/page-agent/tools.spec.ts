@@ -72,13 +72,18 @@ async function snapshot(page: Page, args: Record<string, unknown> = {}): Promise
   return outcome
 }
 
-test('exposes agent API version 2 and run', async ({ page }) => {
+test('exposes agent API version 3, run, and visual controls', async ({ page }) => {
   await openFixture(page)
   const state = await page.evaluate(() => {
     const api = (window as unknown as WindowWithAgent).__DSH_BROWSER_ANNOTATOR__
-    return { version: api.version, hasRun: typeof api.run === 'function' }
+    return {
+      version: api.version,
+      hasRun: typeof api.run === 'function',
+      hasClearVisual: typeof api.clearVisual === 'function',
+      hasVisualCount: typeof api.visualCount === 'function',
+    }
   })
-  expect(state).toEqual({ version: 2, hasRun: true })
+  expect(state).toEqual({ version: 3, hasRun: true, hasClearVisual: true, hasVisualCount: true })
 })
 
 test('snapshots visible semantic candidates, shadow DOM, limits, and text', async ({ page }) => {

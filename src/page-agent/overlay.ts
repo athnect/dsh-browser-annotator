@@ -1,4 +1,4 @@
-import type { PickMode, SelectionMark } from '../shared/contract'
+import type { AgentTool, SelectionMark, VisualMark } from '../shared/contract'
 
 interface ViewportRect {
   x: number
@@ -7,8 +7,10 @@ interface ViewportRect {
   height: number
 }
 
+const SVG_NS = ['http', '://www.w3.org/2000/svg'].join('')
 const FONT_FAMILY = 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
 const ACCENT = '#2563eb'
+const ACCENT_LIGHT = '#60a5fa'
 const ACCENT_SOFT = 'rgba(37, 99, 235, 0.12)'
 const ACCENT_FAINT = 'rgba(37, 99, 235, 0.06)'
 const INK = '#111827'
@@ -17,19 +19,59 @@ function makeDiv(document: Document): HTMLElement {
   return document.createElement('div')
 }
 
+function addSvg<K extends keyof SVGElementTagNameMap>(
+  document: Document,
+  parent: SVGElement,
+  tag: K,
+  attributes: Record<string, string | number>,
+): SVGElementTagNameMap[K] {
+  const element = document.createElementNS(SVG_NS, tag)
+  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, String(value))
+  parent.appendChild(element)
+  return element
+}
+
+function wrapLabel(text: string): string[] {
+  const words = text.split(/\s+/).filter((word) => word !== '')
+  if (words.length === 0) return []
+  const lines: string[] = []
+  let current = ''
+  for (const word of words) {
+    const candidate = current === '' ? word : `${current} ${word}`
+    if (candidate.length <= 32 || current === '') {
+      if (word.length > 32 && current === '') {
+        for (let index = 0; index < word.length && lines.length < 4; index += 32) {
+          lines.push(word.slice(index, index + 32))
+        }
+        continue
+      }
+      current = candidate
+      continue
+    }
+    lines.push(current)
+    current = word
+    if (lines.length >= 4) break
+  }
+  if (current !== '' && lines.length < 4) lines.push(current)
+  return lines.slice(0, 4)
+}
+
 export class Overlay {
   readonly host: HTMLElement
+  private readonly visualLayer: SVGSVGElement
   private readonly marksLayer: HTMLElement
   private readonly shieldLayer: HTMLElement
   private readonly shields: HTMLElement[] = []
   private readonly highlight: HTMLElement
   private readonly badge: HTMLElement
-  private readonly pill: HTMLElement
+  private readonly hoverLayer: HTMLElement
+  private textInput: HTMLInputElement | null = null
 
   constructor(document: Document) {
     this.host = makeDiv(document)
     this.host.setAttribute('data-dsh-browser-annotator', '')
     this.host.setAttribute('data-mark-count', '0')
+    this.host.setAttribute('data-visual-count', '0')
     this.host.setAttribute('aria-hidden', 'true')
     this.host.style.position = 'absolute'
     this.host.style.top = '0'
@@ -42,6 +84,16 @@ export class Overlay {
 
     const shadow = this.host.attachShadow({ mode: 'closed' })
 
+    this.visualLayer = document.createElementNS(SVG_NS, 'svg')
+    this.visualLayer.setAttribute('aria-hidden', 'true')
+    this.visualLayer.style.position = 'absolute'
+    this.visualLayer.style.top = '0'
+    this.visualLayer.style.left = '0'
+    this.visualLayer.style.width = '1px'
+    this.visualLayer.style.height = '1px'
+    this.visualLayer.style.overflow = 'visible'
+    this.visualLayer.style.pointerEvents = 'none'
+
     this.marksLayer = makeDiv(document)
     this.marksLayer.style.position = 'absolute'
     this.marksLayer.style.top = '0'
@@ -50,13 +102,13 @@ export class Overlay {
     this.marksLayer.style.height = '0'
     this.marksLayer.style.pointerEvents = 'none'
 
-    const hoverLayer = makeDiv(document)
-    hoverLayer.style.position = 'fixed'
-    hoverLayer.style.top = '0'
-    hoverLayer.style.left = '0'
-    hoverLayer.style.width = '100vw'
-    hoverLayer.style.height = '100vh'
-    hoverLayer.style.pointerEvents = 'none'
+    this.hoverLayer = makeDiv(document)
+    this.hoverLayer.style.position = 'fixed'
+    this.hoverLayer.style.top = '0'
+    this.hoverLayer.style.left = '0'
+    this.hoverLayer.style.width = '100vw'
+    this.hoverLayer.style.height = '100vh'
+    this.hoverLayer.style.pointerEvents = 'none'
 
     this.shieldLayer = makeDiv(document)
     this.shieldLayer.style.position = 'fixed'
@@ -95,41 +147,14 @@ export class Overlay {
     this.badge.style.pointerEvents = 'none'
     this.badge.style.display = 'none'
 
-    this.pill = makeDiv(document)
-    this.pill.style.position = 'fixed'
-    this.pill.style.top = '14px'
-    this.pill.style.left = '50%'
-    this.pill.style.transform = 'translateX(-50%)'
-    this.pill.style.maxWidth = '90vw'
-    this.pill.style.overflow = 'hidden'
-    this.pill.style.textOverflow = 'ellipsis'
-    this.pill.style.whiteSpace = 'nowrap'
-    this.pill.style.padding = '8px 14px'
-    this.pill.style.borderRadius = '999px'
-    this.pill.style.backgroundColor = INK
-    this.pill.style.color = '#ffffff'
-    this.pill.style.fontFamily = FONT_FAMILY
-    this.pill.style.fontSize = '12px'
-    this.pill.style.lineHeight = '16px'
-    this.pill.style.boxShadow = '0 4px 14px rgba(0, 0, 0, 0.25)'
-    this.pill.style.pointerEvents = 'none'
-    this.pill.style.display = 'none'
-
-    hoverLayer.append(this.shieldLayer, this.highlight, this.badge, this.pill)
-    shadow.append(this.marksLayer, hoverLayer)
+    this.hoverLayer.append(this.shieldLayer, this.highlight, this.badge)
+    shadow.append(this.visualLayer, this.marksLayer, this.hoverLayer)
     ;(document.documentElement ?? document.body).appendChild(this.host)
   }
 
-  setMode(mode: PickMode | null): void {
+  setMode(mode: AgentTool | null): void {
     this.hideHover()
-    if (mode === null) {
-      this.pill.style.display = 'none'
-      this.setShields([])
-      return
-    }
-    this.pill.textContent =
-      mode === 'element' ? 'Picking element - click to select; Esc to cancel' : 'Picking region - drag to select; Esc to cancel'
-    this.pill.style.display = 'block'
+    if (mode === null) this.setShields([])
   }
 
   showHover(rect: ViewportRect, label: string, dashed = false): void {
@@ -229,7 +254,139 @@ export class Overlay {
     this.setMarks([])
   }
 
+  setVisualMarks(marks: readonly VisualMark[]): void {
+    const document = this.host.ownerDocument
+    this.visualLayer.replaceChildren()
+    let count = 0
+    for (const mark of marks) {
+      if (mark.kind === 'stroke') {
+        const points = mark.points.filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y))
+        if (points.length === 0) continue
+        const stable = points.length === 1 ? [points[0]!, { x: points[0]!.x + 0.1, y: points[0]!.y + 0.1 }] : points
+        const coordinates = stable.map((point) => `${point.x},${point.y}`).join(' ')
+        addSvg(document, this.visualLayer, 'polyline', {
+          points: coordinates,
+          fill: 'none',
+          stroke: '#ffffff',
+          'stroke-width': 6,
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round',
+          opacity: 0.85,
+        })
+        addSvg(document, this.visualLayer, 'polyline', {
+          points: coordinates,
+          fill: 'none',
+          stroke: ACCENT,
+          'stroke-width': 3,
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round',
+        })
+      } else if (mark.kind === 'rect') {
+        const { rect } = mark
+        if (![rect.x, rect.y, rect.width, rect.height].every((value) => Number.isFinite(value))) continue
+        const x = Math.min(rect.x, rect.x + rect.width)
+        const y = Math.min(rect.y, rect.y + rect.height)
+        const width = Math.abs(rect.width)
+        const height = Math.abs(rect.height)
+        addSvg(document, this.visualLayer, 'rect', {
+          x,
+          y,
+          width,
+          height,
+          rx: 4,
+          fill: 'none',
+          stroke: '#ffffff',
+          'stroke-width': 5,
+          opacity: 0.85,
+        })
+        addSvg(document, this.visualLayer, 'rect', {
+          x,
+          y,
+          width,
+          height,
+          rx: 4,
+          fill: ACCENT_SOFT,
+          stroke: ACCENT,
+          'stroke-width': 2.5,
+        })
+      } else {
+        const text = mark.text.trim()
+        if (text === '' || !Number.isFinite(mark.x) || !Number.isFinite(mark.y)) continue
+        const lines = wrapLabel(text)
+        if (lines.length === 0) continue
+        const width = Math.min(280, Math.max(48, Math.max(...lines.map((line) => line.length)) * 7.2 + 20))
+        const height = lines.length * 17 + 12
+        addSvg(document, this.visualLayer, 'rect', {
+          x: mark.x,
+          y: mark.y,
+          width,
+          height,
+          rx: 8,
+          fill: INK,
+          'fill-opacity': 0.95,
+          stroke: ACCENT_LIGHT,
+          'stroke-width': 1.5,
+        })
+        const label = addSvg(document, this.visualLayer, 'text', {
+          x: mark.x + 10,
+          y: mark.y + 20,
+          fill: '#ffffff',
+          'font-family': FONT_FAMILY,
+          'font-size': 13,
+          'font-weight': 500,
+        })
+        lines.forEach((line, index) => {
+          if (index === 0) {
+            label.textContent = line
+          } else {
+            const span = addSvg(document, label, 'tspan', { x: mark.x + 10, dy: 17 })
+            span.textContent = line
+          }
+        })
+      }
+      count += 1
+    }
+    this.host.setAttribute('data-visual-count', String(count))
+  }
+
+  openTextInput(clientX: number, clientY: number, maxLength: number): HTMLInputElement {
+    this.closeTextInput()
+    const document = this.host.ownerDocument
+    const input = document.createElement('input')
+    input.type = 'text'
+    input.maxLength = maxLength
+    input.setAttribute('aria-label', 'Annotation text')
+    input.placeholder = 'Type a label and press Enter'
+    input.style.position = 'fixed'
+    input.style.left = `${Math.min(Math.max(8, clientX), Math.max(8, window.innerWidth - 220))}px`
+    input.style.top = `${Math.min(Math.max(8, clientY + 10), Math.max(8, window.innerHeight - 42))}px`
+    input.style.width = '208px'
+    input.style.height = '32px'
+    input.style.padding = '0 10px'
+    input.style.border = `1px solid ${ACCENT_LIGHT}`
+    input.style.borderRadius = '8px'
+    input.style.background = INK
+    input.style.color = '#ffffff'
+    input.style.fontFamily = FONT_FAMILY
+    input.style.fontSize = '13px'
+    input.style.lineHeight = '30px'
+    input.style.boxShadow = '0 6px 18px rgba(0, 0, 0, 0.35)'
+    input.style.outline = 'none'
+    input.style.pointerEvents = 'auto'
+    this.hoverLayer.appendChild(input)
+    this.textInput = input
+    input.focus({ preventScroll: true })
+    return input
+  }
+
+  closeTextInput(): void {
+    if (this.textInput === null) return
+    this.textInput.remove()
+    this.textInput = null
+  }
+
   dispose(): void {
+    this.closeTextInput()
     this.host.remove()
   }
 }
