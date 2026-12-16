@@ -244,4 +244,74 @@ describe('Host Browser tools', () => {
     expect(listText).toContain('button "Save"')
     expect(listText).not.toContain('<button')
   })
+
+  it('exposes full selection details and snapshot fields while redacting non-navigation URLs', async () => {
+    const secretUrl = 'https://shop.example/page?token=SuperSecret123'
+    const fullSelection = {
+      ...selection,
+      page: { url: secretUrl, title: 'Secret page', viewport: page.viewport },
+      element: {
+        tag: 'button',
+        id: 'save',
+        classes: ['primary'],
+        role: 'button',
+        name: 'Save',
+        text: 'Save changes',
+        locators: [{ kind: 'testid' as const, value: 'save', unique: true }],
+        styles: { color: 'rgb(1, 2, 3)' },
+        domExcerpt: '<button data-testid="save">Save</button>',
+        shadowPath: ['host'],
+      },
+      comment: 'Make it blue',
+    }
+    const full = makeBridge({ ok: true, result: { count: 1, items: [fullSelection] } })
+    const annotationTool = byName(createBrowserToolDefinitions(full.bridge), 'browser_annotations')
+    const annotationValue = await annotationTool.execute(
+      { action: 'list', detail: 'full' },
+      exec(),
+    )
+    const annotationText = annotationTool.output
+      .render({ action: 'list', detail: 'full' }, annotationValue)
+      .map((block) => block.text)
+      .join('\n')
+    expect(annotationText).toContain('DOM: <button data-testid="save">Save</button>')
+    expect(annotationText).toContain('Styles: color: rgb(1, 2, 3)')
+    expect(annotationText).toContain('Viewport: rect=(10, 20 100x40)')
+    expect(annotationText).toContain('Page: Secret page — https://shop.example/page?token=redacted')
+    expect(annotationText).not.toContain('SuperSecret123')
+
+    const secretSnapshot = {
+      ...snapshotResult,
+      page: { ...pageState, url: secretUrl },
+      annotations: [{ ...summary, pageUrl: secretUrl }],
+    }
+    const snapshotBridge = makeBridge({ ok: true, result: secretSnapshot })
+    const snapshotTool = byName(createBrowserToolDefinitions(snapshotBridge.bridge), 'browser_snapshot')
+    const snapshotValue = await snapshotTool.execute({ maxElements: 5 }, exec())
+    const snapshotText = snapshotTool.output
+      .render({ maxElements: 5 }, snapshotValue)
+      .map((block) => block.text)
+      .join('\n')
+    expect(snapshotText).toContain('URL: https://shop.example/page?token=redacted')
+    expect(snapshotText).toContain('Viewport: 1280x800 @1')
+    expect(snapshotText).toContain('Scroll: (0, 0)')
+    expect(snapshotText).toContain('Loading: no')
+    expect(snapshotText).toContain('rect=(10, 20 100x40)')
+    expect(snapshotText).not.toContain('SuperSecret123')
+
+    const navigateBridge = makeBridge({
+      ok: true,
+      result: { page: { ...pageState, url: secretUrl }, ready: true, loading: false },
+    })
+    const navigateTool = byName(createBrowserToolDefinitions(navigateBridge.bridge), 'browser_navigate')
+    const navigateValue = await navigateTool.execute(
+      { action: 'open', url: secretUrl },
+      exec(),
+    )
+    const navigateText = navigateTool.output
+      .render({ action: 'open', url: secretUrl }, navigateValue)
+      .map((block) => block.text)
+      .join('\n')
+    expect(navigateText).toContain(secretUrl)
+  })
 })

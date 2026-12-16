@@ -30,7 +30,7 @@ const plugin: DshClientPlugin = {
       deps.effect(() => startBridgeConnection({ router }), 'dsh-browser-annotator: bridge connection')
       const bridge = {
         registerTab: (executor: Parameters<typeof registry.register>[0]) => registry.register(executor),
-        markTabActive: (tabId: string) => registry.markActive(tabId),
+        markTabActive: (sessionId: string, tabId: string) => registry.markActive(sessionId, tabId),
       }
 
       deps.slots.inject('sidebar.right.pane.tab', () =>

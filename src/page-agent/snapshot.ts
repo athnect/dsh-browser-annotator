@@ -224,9 +224,16 @@ function elementDisabled(element: Element): boolean {
   return control.disabled === true || (element.getAttribute('aria-disabled') ?? '').toLowerCase() === 'true'
 }
 
+function safeRole(element: Element): string | undefined {
+  const role = computedRole(element)
+  if (role === null || role === '') return undefined
+  const value = redactSecrets(role).slice(0, LIMITS.maxRoleLength)
+  return value === '' ? undefined : value
+}
+
 export function snapshotElementSummary(element: Element, ref: string): SnapshotElement {
   const tag = element.tagName.toLowerCase()
-  const role = computedRole(element)
+  const role = safeRole(element)
   const name = redactSecrets(accessibleName(element)).slice(0, LIMITS.maxSnapshotLabelLength)
   const text = redactSecrets(visibleText(element, LIMITS.maxSnapshotLabelLength)).slice(0, LIMITS.maxSnapshotLabelLength)
   const summary: SnapshotElement = {
@@ -235,7 +242,7 @@ export function snapshotElementSummary(element: Element, ref: string): SnapshotE
     rect: snapshotRect(element),
     disabled: elementDisabled(element),
   }
-  if (role !== null && role !== '') summary.role = role
+  if (role !== undefined) summary.role = role
   if (name !== '') summary.name = name
   if (text !== '') summary.text = text
   return summary
@@ -251,7 +258,7 @@ export function snapshotPageText(maxLength: number): string {
 export function describeElement(element: Element): { element: ElementMetadata; label: string } {
   const tag = element.tagName.toLowerCase()
   const name = accessibleName(element)
-  const role = computedRole(element)
+  const role = safeRole(element)
   const id = element.getAttribute('id')?.trim() ?? ''
   const classes = stableClasses(element)
   const text = visibleText(element, LIMITS.maxTextLength)
@@ -267,7 +274,7 @@ export function describeElement(element: Element): { element: ElementMetadata; l
       .slice(0, LIMITS.maxClasses)
       .map((value) => redactSecrets(value.slice(0, LIMITS.maxClassNameLength)))
   }
-  if (role !== null) metadata.role = role
+  if (role !== undefined) metadata.role = role
   if (name !== '') metadata.name = name
   if (text !== '') metadata.text = text
   if (domExcerpt !== '') metadata.domExcerpt = domExcerpt

@@ -106,6 +106,20 @@ test('picks an element, suppresses its click, stays armed, and cancels with Esca
   expect(await isArmed(page)).toBe(false)
 })
 
+test('discards stale queued picks when a new pick session arms', async ({ page }) => {
+  await openFixture(page, 'picking.html')
+  await injectAgent(page)
+  const box = await page.locator('#order-button').boundingBox()
+  expect(box).not.toBeNull()
+  await arm(page, 'element')
+  await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2)
+  // A pick waits in the queue while the UI is not polling.
+  await page.evaluate(() => (window as unknown as WindowWithAgent).__DSH_BROWSER_ANNOTATOR__.disarm())
+  expect(await isArmed(page)).toBe(false)
+  expect(await arm(page, 'region')).toBe(true)
+  expect(await drain(page)).toEqual([])
+})
+
 test('drags a region pick and leaves page clicks suppressed', async ({ page }) => {
   await openFixture(page, 'picking.html')
   await injectAgent(page)

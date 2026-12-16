@@ -51,7 +51,7 @@ function connectToolBridge(harness: BrowserHarness) {
   })
   harness.bridgeHandle = {
     registerTab: (executor) => registry.register(executor),
-    markTabActive: (tabId) => registry.markActive(tabId),
+    markTabActive: (sessionId, tabId) => registry.markActive(sessionId, tabId),
   }
   return { registry, replies, sidebar, router }
 }
@@ -82,6 +82,7 @@ describe('Browser annotation runtime', () => {
     expect(view.getAttribute('partition')).toBe('persist:annotator-test-1')
     expect(view.hasAttribute('allowpopups')).toBe(true)
     expect(view.getAttribute('data-sidebar-browser-frame')).toBe('webview')
+    expect(view.clearHistory).toHaveBeenCalledTimes(1)
   })
 
   it('keeps the batch when the composer rejects the quote', async () => {
@@ -262,6 +263,28 @@ describe('Browser annotation runtime', () => {
     })
     expect(harness.views).toHaveLength(1)
     expect(screen.getAllByRole('article')).toHaveLength(1)
+  })
+
+  it('marks the tab active when it becomes visible', async () => {
+    const harness = createBrowserHarness()
+    const markTabActive = vi.fn()
+    harness.bridgeHandle = {
+      registerTab: vi.fn(() => () => undefined),
+      markTabActive,
+    }
+    await startReadyTab(harness)
+    expect(markTabActive).toHaveBeenCalledWith('session-1', 'tab-1')
+    markTabActive.mockClear()
+    act(() => {
+      harness.setVisible(false)
+    })
+    expect(markTabActive).not.toHaveBeenCalled()
+    act(() => {
+      harness.setVisible(true)
+    })
+    await waitFor(() => {
+      expect(markTabActive).toHaveBeenCalledWith('session-1', 'tab-1')
+    })
   })
 
   it('opens a new Browser tab for an approved popup request', async () => {
@@ -546,6 +569,124 @@ describe('Browser annotation runtime', () => {
     await waitFor(() => {
       expect(harness.views[0]!.armed).toBeNull()
     })
+  })
+
+  it('cancels an interactive tool pick from Stop picking and locks pick-mode buttons', async () => {
+    const harness = createBrowserHarness()
+    const tools = connectToolBridge(harness)
+    await startReadyTab(harness)
+    const pending = tools.router.handleCommand(
+      toolCommand('cmd-stop', 'annotate', { mode: 'element', comment: '' }),
+    )
+    await waitFor(() => {
+      if (harness.views[0]!.armed !== 'element') throw new Error('waiting for interactive arm')
+    })
+    expect((screen.getByRole('button', { name: 'Pick element' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Pick region' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Stop picking' }) as HTMLButtonElement).disabled).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop picking' }))
+    await act(async () => {
+      await pending
+    })
+    expect(tools.replies).toEqual([
+      {
+        v: 1,
+        id: 'cmd-stop',
+        ok: false,
+        error: expect.objectContaining({ code: 'cancelled' }),
+      },
+    ])
+    expect(screen.queryByText('An agent requested a selection; choose an element or region on the page.')).toBeNull()
+    expect(screen.queryAllByRole('article')).toHaveLength(0)
+    await waitFor(() => {
+      expect(harness.views[0]!.armed).toBeNull()
+    })
+  })
+
+  it('cancels an interactive tool pick when the guest crashes', async () => {
+    const harness = createBrowserHarness()
+    const tools = connectToolBridge(harness)
+    await startReadyTab(harness)
+    const pending = tools.router.handleCommand(
+      toolCommand('cmd-crash', 'annotate', { mode: 'element', comment: '' }),
+    )
+    await waitFor(() => {
+      if (harness.views[0]!.armed !== 'element') throw new Error('waiting for interactive arm')
+    })
+    act(() => {
+      harness.views[0]!.emitCrash()
+    })
+    await act(async () => {
+      await pending
+    })
+    expect(tools.replies).toEqual([
+      {
+        v: 1,
+        id: 'cmd-crash',
+        ok: false,
+        error: expect.objectContaining({ code: 'cancelled' }),
+      },
+    ])
+    expect(screen.queryByText('An agent requested a selection; choose an element or region on the page.')).toBeNull()
+  })
+
+  it('cancels an interactive tool pick before Send now sends the existing batch', async () => {
+    const harness = createBrowserHarness()
+    const tools = connectToolBridge(harness)
+    await startReadyTab(harness)
+    await selectViaUi(harness)
+    const pending = tools.router.handleCommand(
+      toolCommand('cmd-send-pick', 'annotate', { mode: 'region', comment: '' }),
+    )
+    await waitFor(() => {
+      if (harness.views[0]!.armed !== 'region') throw new Error('waiting for interactive arm')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send now' }))
+    await act(async () => {
+      await pending
+    })
+    await waitFor(() => {
+      expect(harness.sessionPrompt).toHaveBeenCalledTimes(1)
+    })
+    expect(tools.replies).toEqual([
+      {
+        v: 1,
+        id: 'cmd-send-pick',
+        ok: false,
+        error: expect.objectContaining({ code: 'cancelled' }),
+      },
+    ])
+    await waitFor(() => {
+      screen.getByText('Sent to the session.')
+      screen.getByText('Nothing selected yet. Pick an element or drag a region on the page.')
+    })
+    expect(screen.queryByText('An agent requested a selection; choose an element or region on the page.')).toBeNull()
+  })
+
+  it('disarms in-page navigation without resetting the page agent', async () => {
+    const harness = createBrowserHarness()
+    await startReadyTab(harness)
+    const view = harness.views[0]!
+    fireEvent.click(pickButton())
+    await waitFor(() => {
+      expect(view.armed).toBe('element')
+    })
+    const disarmsBefore = view.disarmCalls
+    act(() => {
+      view.emitInPageNavigation(PAGE_TWO_URL, 'Cart')
+    })
+    await waitFor(() => {
+      expect(view.armed).toBeNull()
+    })
+    expect(view.disarmCalls).toBeGreaterThan(disarmsBefore)
+    expect(agentState()).toBe('ready')
+    expect(view.injected).toBe(true)
+    expect(browserUrl()).toBe(PAGE_TWO_URL)
+    await waitFor(() => {
+      if (pickButton().disabled) throw new Error('waiting for in-page navigation')
+    })
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('clicks through native input when the webview supports it and falls back otherwise', async () => {

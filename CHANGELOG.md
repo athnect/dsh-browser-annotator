@@ -31,6 +31,18 @@ All notable changes to Browser Annotator are recorded here. The project follows 
 
 - The 0.1 standalone **Annotator** tab type and its guide entry. Existing 0.1 tabs render the migration notice instead.
 
+### Fixed
+
+- Tab routing now keys Browser bodies by `(sessionId, tabId)` and marks a tab active when it becomes visible, so same-named tabs in different sessions cannot steal or lose commands.
+- `browser_annotations` with `detail: "full"` now renders bounded, redacted selection detail (page context, rects, locators, text, styles, DOM excerpt, and region text) instead of repeating summaries, and snapshot/annotation renders include the bounded page and target fields promised by the design.
+- Snapshot, annotation, click, type, press-key, and scroll output redacts URL query values and non-route fragments; `browser_navigate` intentionally reports the observed post-navigation URL. Explicit page roles are redacted and capped at the role length limit.
+- Hidden, disconnected, zero-area, or unfocusable snapshot targets are rejected before click/type/annotation mutation; `prepare_type` verifies that the requested element owns focus before native typing can run.
+- In-page navigation is no longer treated as a full navigation: it disarms picking through the page agent and keeps the current agent ready, while hash/`history.pushState` changes update the address, title, checkpoint, and marks.
+- The first real document clears the bootstrap `about:blank#lease` history entry so Back cannot land on the blank page.
+- An interactive agent pick is cancelled by **Stop picking**, **Send now**, guest crashes, load failures, tab hide, and navigation; pick-mode controls are locked while the request is pending.
+- Stale queued pick events are discarded when a new pick session starts, and a full pending batch rejects an interactive annotate request before waiting for a pick.
+- `retryInjection` now clears the agent-failed ref used by tool-side readiness checks; oversized page-agent results and slow navigate waits are bounded; navigation rejects an invalid URL before opening a Browser tab.
+
 ### Security
 
 - Added one local same-origin bridge on DSH's existing authenticated web server. Routes use DSH's default route authentication and request-trust fence, check `Origin` when present against the Host or `dsh-app://app`, send no CORS headers, cap reply bodies, and validate commands/replies/results strictly.

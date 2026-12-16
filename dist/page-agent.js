@@ -835,9 +835,15 @@
     const control = element;
     return control.disabled === true || (element.getAttribute("aria-disabled") ?? "").toLowerCase() === "true";
   }
+  function safeRole(element) {
+    const role = computedRole(element);
+    if (role === null || role === "") return void 0;
+    const value = redactSecrets(role).slice(0, LIMITS.maxRoleLength);
+    return value === "" ? void 0 : value;
+  }
   function snapshotElementSummary(element, ref) {
     const tag = element.tagName.toLowerCase();
-    const role = computedRole(element);
+    const role = safeRole(element);
     const name = redactSecrets(accessibleName(element)).slice(0, LIMITS.maxSnapshotLabelLength);
     const text = redactSecrets(visibleText(element, LIMITS.maxSnapshotLabelLength)).slice(0, LIMITS.maxSnapshotLabelLength);
     const summary = {
@@ -846,7 +852,7 @@
       rect: snapshotRect(element),
       disabled: elementDisabled(element)
     };
-    if (role !== null && role !== "") summary.role = role;
+    if (role !== void 0) summary.role = role;
     if (name !== "") summary.name = name;
     if (text !== "") summary.text = text;
     return summary;
@@ -860,7 +866,7 @@
   function describeElement(element) {
     const tag = element.tagName.toLowerCase();
     const name = accessibleName(element);
-    const role = computedRole(element);
+    const role = safeRole(element);
     const id = element.getAttribute("id")?.trim() ?? "";
     const classes = stableClasses(element);
     const text = visibleText(element, LIMITS.maxTextLength);
@@ -873,7 +879,7 @@
     if (classes.length > 0) {
       metadata.classes = classes.slice(0, LIMITS.maxClasses).map((value) => redactSecrets(value.slice(0, LIMITS.maxClassNameLength)));
     }
-    if (role !== null) metadata.role = role;
+    if (role !== void 0) metadata.role = role;
     if (name !== "") metadata.name = name;
     if (text !== "") metadata.text = text;
     if (domExcerpt !== "") metadata.domExcerpt = domExcerpt;
@@ -1147,6 +1153,22 @@
     if (typeof clickable.click === "function") clickable.click();
     else element.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
   }
+  function verifyVisibleTarget(element, deps) {
+    if (!element.isConnected) return fail("stale-ref", "That element is no longer on the page. Take a new snapshot.");
+    if (isElementHidden(element)) return fail("invalid-target", "That element is no longer visible.");
+    const rect = deps.toViewportRect(element.getBoundingClientRect());
+    if (rect.width <= 0 || rect.height <= 0) return fail("invalid-target", "That element has no visible area.");
+    return null;
+  }
+  function activeElementIs(element) {
+    let active = document.activeElement;
+    for (let depth = 0; active !== null && depth < 16; depth += 1) {
+      const inner = active.shadowRoot?.activeElement ?? null;
+      if (inner === null || inner === active) break;
+      active = inner;
+    }
+    return active === element || active !== null && element.contains(active);
+  }
   function createToolSurface(deps) {
     let refs = /* @__PURE__ */ new Map();
     function page() {
@@ -1220,6 +1242,8 @@
     function annotateRef(command) {
       const element = lookup(command.ref);
       if (element === null) return stale();
+      const visible = verifyVisibleTarget(element, deps);
+      if (visible !== null) return visible;
       const rect = deps.toViewportRect(element.getBoundingClientRect());
       const captured = describeElement(element);
       const selection = {
@@ -1247,7 +1271,11 @@
       const element = lookup(command.ref);
       if (element === null) return stale();
       if (isDisabled(element)) return fail("target-disabled", "That control is disabled.");
+      const visible = verifyVisibleTarget(element, deps);
+      if (visible !== null) return visible;
       scrollIntoViewSafely(element);
+      const afterScroll = verifyVisibleTarget(element, deps);
+      if (afterScroll !== null) return afterScroll;
       const rect = deps.toViewportRect(element.getBoundingClientRect());
       return {
         ok: true,
@@ -1263,7 +1291,11 @@
       const element = lookup(command.ref);
       if (element === null) return stale();
       if (isDisabled(element)) return fail("target-disabled", "That control is disabled.");
+      const visible = verifyVisibleTarget(element, deps);
+      if (visible !== null) return visible;
       scrollIntoViewSafely(element);
+      const afterScroll = verifyVisibleTarget(element, deps);
+      if (afterScroll !== null) return afterScroll;
       const target = targetFor(element, command.ref);
       clickElement(element);
       return { ok: true, action: "click_fallback", target };
@@ -1273,14 +1305,18 @@
       if (element === null) return stale();
       const code = typeError(element);
       if (code !== null) return fail(code, code === "target-disabled" ? "That control is disabled." : "That element cannot receive typed text.");
+      const visible = verifyVisibleTarget(element, deps);
+      if (visible !== null) return visible;
       scrollIntoViewSafely(element);
       const target = targetFor(element, command.ref);
       if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+        element.focus();
+        if (!activeElementIs(element)) return fail("invalid-target", "That element could not be focused for typing.");
         setNativeValue(element, "");
         dispatchInput(element, false);
-        element.focus();
       } else if (element instanceof HTMLElement) {
         element.focus();
+        if (!activeElementIs(element)) return fail("invalid-target", "That element could not be focused for typing.");
         element.textContent = "";
         dispatchInput(element, false);
       }
@@ -1291,14 +1327,18 @@
       if (element === null) return stale();
       const code = typeError(element);
       if (code !== null) return fail(code, code === "target-disabled" ? "That control is disabled." : "That element cannot receive typed text.");
+      const visible = verifyVisibleTarget(element, deps);
+      if (visible !== null) return visible;
       scrollIntoViewSafely(element);
       const target = targetFor(element, command.ref);
       if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
         element.focus();
+        if (!activeElementIs(element)) return fail("invalid-target", "That element could not be focused for typing.");
         setNativeValue(element, command.text);
         dispatchInput(element, true);
       } else if (element instanceof HTMLElement) {
         element.focus();
+        if (!activeElementIs(element)) return fail("invalid-target", "That element could not be focused for typing.");
         element.textContent = command.text;
         dispatchInput(element, true);
       }
@@ -1311,11 +1351,14 @@
       const keydown = new KeyboardEvent("keydown", { key: command.key, bubbles: true, cancelable: true });
       const allowed = target.dispatchEvent(keydown);
       if (allowed && command.key === "Enter") {
-        const form = target.closest("form") ?? (target instanceof HTMLInputElement ? target.form : null);
-        if (form !== null && typeof form.requestSubmit === "function") {
-          try {
-            form.requestSubmit();
-          } catch {
+        const multiline = target instanceof HTMLTextAreaElement || target instanceof HTMLElement && target.isContentEditable;
+        if (!multiline) {
+          const form = target.closest("form") ?? (target instanceof HTMLInputElement ? target.form : null);
+          if (form !== null && typeof form.requestSubmit === "function") {
+            try {
+              form.requestSubmit();
+            } catch {
+            }
           }
         }
       }
@@ -1326,6 +1369,8 @@
       if (command.ref !== void 0) {
         const element = lookup(command.ref);
         if (element === null) return stale();
+        const visible = verifyVisibleTarget(element, deps);
+        if (visible !== null) return visible;
         scrollIntoViewSafely(element);
         return { ok: true, action: "scroll", scroll: scrollPoint(), target: targetFor(element, command.ref) };
       }
@@ -1610,6 +1655,7 @@
     }
     function arm(nextMode) {
       if (nextMode !== "element" && nextMode !== "region") return false;
+      if (!armed) queue.length = 0;
       armed = true;
       mode = nextMode;
       drag = null;

@@ -1,4 +1,6 @@
 import { LIMITS } from '../shared/contract'
+import { redactSecrets } from '../shared/redact'
+import { redactUrlForContext } from '../shared/url'
 import {
   BROWSER_ERROR_CODES,
   BROWSER_TOOL_NAMES,
@@ -300,11 +302,32 @@ function summarize(tool: BrowserToolName, args: CommandArgs, result: CommandResu
   }
 }
 
-function pageLine(page: unknown): string[] {
+function pageLine(page: unknown, rawUrl = false): string[] {
   if (!isRecord(page)) return []
   const title = typeof page.title === 'string' && page.title !== '' ? page.title : '(untitled)'
-  const url = typeof page.url === 'string' ? page.url : ''
-  return [`Page: ${title}`, ...(url !== '' ? [`URL: ${url}`] : [])]
+  const url = typeof page.url === 'string' ? (rawUrl ? page.url : redactUrlForContext(page.url)) : ''
+  const lines = [`Page: ${title}`, ...(url !== '' ? [`URL: ${url}`] : [])]
+  if (isRecord(page.viewport)) {
+    const width = typeof page.viewport.width === 'number' ? page.viewport.width : '?'
+    const height = typeof page.viewport.height === 'number' ? page.viewport.height : '?'
+    const dpr = typeof page.viewport.dpr === 'number' ? page.viewport.dpr : '?'
+    lines.push(`Viewport: ${width}x${height} @${dpr}`)
+  }
+  if (isRecord(page.scroll)) {
+    const x = typeof page.scroll.x === 'number' ? page.scroll.x : '?'
+    const y = typeof page.scroll.y === 'number' ? page.scroll.y : '?'
+    lines.push(`Scroll: (${x}, ${y})`)
+  }
+  if (typeof page.loading === 'boolean') lines.push(`Loading: ${page.loading ? 'yes' : 'no'}`)
+  if (typeof page.error === 'string' && page.error !== '') lines.push(`Error: ${page.error}`)
+  return lines
+}
+
+function rectText(rect: unknown): string {
+  if (!isRecord(rect)) return ''
+  const values = [rect.x, rect.y, rect.width, rect.height]
+  if (!values.every((value) => typeof value === 'number' && Number.isFinite(value))) return ''
+  return `rect=(${values[0]}, ${values[1]} ${values[2]}x${values[3]})`
 }
 
 function renderSnapshot(value: Record<string, unknown>): string {
@@ -322,7 +345,8 @@ function renderSnapshot(value: Record<string, unknown>): string {
         ? ` — ${entry.text}`
         : ''
     const disabled = entry.disabled === true ? ' [disabled]' : ''
-    lines.push(`- [${ref}] ${tag}${role}${name}${text}${disabled}`)
+    const rect = rectText(entry.rect)
+    lines.push(`- [${ref}] ${tag}${role}${name}${text}${disabled}${rect !== '' ? ` ${rect}` : ''}`)
   }
   const annotations = Array.isArray(value.annotations) ? value.annotations : []
   if (annotations.length > 0) {
@@ -332,8 +356,15 @@ function renderSnapshot(value: Record<string, unknown>): string {
       const id = typeof entry.id === 'string' ? entry.id : '?'
       const order = typeof entry.order === 'number' ? entry.order : 0
       const label = typeof entry.label === 'string' ? entry.label : 'annotation'
+      const scope = typeof entry.scope === 'string' ? ` (${entry.scope})` : ''
       const comment = typeof entry.comment === 'string' && entry.comment !== '' ? ` — ${entry.comment}` : ''
-      lines.push(`- [${id}] ${order}. ${label}${comment}`)
+      const page =
+        typeof entry.pageTitle === 'string' || typeof entry.pageUrl === 'string'
+          ? ` — ${redactSecrets(typeof entry.pageTitle === 'string' ? entry.pageTitle : '')}${
+              typeof entry.pageUrl === 'string' ? ` (${redactUrlForContext(entry.pageUrl)})` : ''
+            }`
+          : ''
+      lines.push(`- [${id}] ${order}. ${label}${scope}${comment}${page}`)
     }
   }
   if (typeof value.text === 'string' && value.text !== '') {
@@ -342,7 +373,78 @@ function renderSnapshot(value: Record<string, unknown>): string {
   return lines.join('\n')
 }
 
-function renderAnnotations(value: Record<string, unknown>): string {
+function boundedText(value: unknown, max = 2000): string {
+  return typeof value === 'string' ? redactSecrets(value).slice(0, max) : ''
+}
+
+function renderFullSelection(entry: Record<string, unknown>): string[] {
+  const lines: string[] = []
+  const id = typeof entry.id === 'string' ? entry.id : '?'
+  const order = typeof entry.order === 'number' ? entry.order : 0
+  const scope = typeof entry.scope === 'string' ? entry.scope : 'annotation'
+  const label = boundedText(entry.label, 400)
+  lines.push(`- [${id}] ${order}. ${scope} ${label}`)
+  if (isRecord(entry.page)) {
+    const title = boundedText(entry.page.title, 200) || '(untitled)'
+    const pageUrl = typeof entry.page.url === 'string' ? redactUrlForContext(entry.page.url) : ''
+    lines.push(`  Page: ${title}${pageUrl !== '' ? ` — ${pageUrl}` : ''}`)
+  }
+  const comment = boundedText(entry.comment)
+  if (comment !== '') lines.push(`  Comment: ${comment}`)
+  const rect = rectText(entry.rect)
+  if (rect !== '') lines.push(`  Viewport: ${rect}`)
+  const documentRect = rectText(entry.documentRect)
+  if (documentRect !== '') lines.push(`  Document: ${documentRect}`)
+  if (isRecord(entry.element)) {
+    const element = entry.element
+    const tag = boundedText(element.tag, 64)
+    const name = boundedText(element.name, 200)
+    const text = boundedText(element.text, 2000)
+    const idValue = boundedText(element.id, 200)
+    const role = boundedText(element.role, 100)
+    lines.push(
+      `  Element: ${tag}${role !== '' ? ` (${role})` : ''}${idValue !== '' ? ` #${idValue}` : ''}${
+        name !== '' ? ` name=${JSON.stringify(name)}` : ''
+      }`,
+    )
+    if (text !== '') lines.push(`  Text: ${text}`)
+    if (Array.isArray(element.classes) && element.classes.length > 0) {
+      lines.push(`  Classes: ${element.classes.slice(0, 12).map((item) => boundedText(item, 120)).join(' ')}`)
+    }
+    if (Array.isArray(element.locators) && element.locators.length > 0) {
+      lines.push(
+        `  Locators: ${element.locators
+          .slice(0, 6)
+          .map((locator) =>
+            isRecord(locator)
+              ? `${boundedText(locator.kind, 20)}=${boundedText(locator.value, 200)}${locator.unique === true ? ' (unique)' : ''}`
+              : '',
+          )
+          .filter(Boolean)
+          .join('; ')}`,
+      )
+    }
+    if (isRecord(element.styles)) {
+      const styles = Object.entries(element.styles)
+        .slice(0, 16)
+        .map(([nameKey, value]) => `${boundedText(nameKey, 60)}: ${boundedText(value, 200)}`)
+      if (styles.length > 0) lines.push(`  Styles: ${styles.join('; ')}`)
+    }
+    if (typeof element.domExcerpt === 'string' && element.domExcerpt !== '') {
+      lines.push(`  DOM: ${boundedText(element.domExcerpt, 2000)}`)
+    }
+    if (Array.isArray(element.shadowPath) && element.shadowPath.length > 0) {
+      lines.push(`  Shadow: ${element.shadowPath.map((item) => boundedText(item, 80)).join(' > ')}`)
+    }
+  }
+  if (isRecord(entry.region)) {
+    const text = boundedText(entry.region.text, 1200)
+    if (text !== '') lines.push(`  Region text: ${text}`)
+  }
+  return lines
+}
+
+function renderAnnotations(value: Record<string, unknown>, args: unknown): string {
   const lines: string[] = []
   if (typeof value.summary === 'string') lines.push(value.summary)
   const items = Array.isArray(value.items) ? value.items : []
@@ -350,13 +452,25 @@ function renderAnnotations(value: Record<string, unknown>): string {
     lines.push('Annotations:')
     for (const entry of items) {
       if (!isRecord(entry)) continue
+      if ('rect' in entry && value.truncated !== true) {
+        lines.push(...renderFullSelection(entry))
+        continue
+      }
       const id = typeof entry.id === 'string' ? entry.id : '?'
       const order = typeof entry.order === 'number' ? entry.order : 0
-      const label = typeof entry.label === 'string' ? entry.label : 'annotation'
+      const label = boundedText(entry.label, 400) || 'annotation'
+      const scope = typeof entry.scope === 'string' ? ` (${entry.scope})` : ''
       const comment = typeof entry.comment === 'string' && entry.comment !== '' ? ` — ${entry.comment}` : ''
       const locators =
         typeof entry.locatorCount === 'number' ? ` (${entry.locatorCount} locator(s))` : ''
-      lines.push(`- [${id}] ${order}. ${label}${locators}${comment}`)
+      const page =
+        typeof entry.pageTitle === 'string' || typeof entry.pageUrl === 'string'
+          ? ` — ${redactSecrets(typeof entry.pageTitle === 'string' ? entry.pageTitle : '')}${
+              typeof entry.pageUrl === 'string' ? ` (${redactUrlForContext(entry.pageUrl)})` : ''
+            }`
+          : ''
+      const captured = typeof entry.capturedAt === 'string' ? ` @ ${entry.capturedAt}` : ''
+      lines.push(`- [${id}] ${order}. ${label}${scope}${locators}${comment}${page}${captured}`)
     }
   }
   if (value.truncated === true) lines.push('Some annotations are shown as summaries; clear or remove to reduce the batch.')
@@ -368,26 +482,40 @@ function renderAnnotate(value: Record<string, unknown>): string {
   if (typeof value.summary === 'string') lines.push(value.summary)
   const selection = isRecord(value.selection) ? value.selection : undefined
   if (selection !== undefined) {
+    if (typeof selection.scope === 'string') lines.push(`Scope: ${selection.scope}`)
     if (typeof selection.label === 'string') lines.push(`Selection: ${selection.label}`)
     if (typeof selection.comment === 'string' && selection.comment !== '') {
       lines.push(`Comment: ${selection.comment}`)
+    }
+    if (isRecord(selection.page)) lines.push(...pageLine(selection.page))
+    if (isRecord(selection.element)) {
+      const text = boundedText(selection.element.text, 2000)
+      if (text !== '') lines.push(`Element text: ${text}`)
+      if (Array.isArray(selection.element.locators)) {
+        lines.push(`Locators: ${selection.element.locators.length}`)
+      }
+    }
+    if (isRecord(selection.region)) {
+      const text = boundedText(selection.region.text, 1200)
+      if (text !== '') lines.push(`Region text: ${text}`)
     }
   }
   if (typeof value.pendingCount === 'number') lines.push(`Pending: ${value.pendingCount}`)
   return lines.join('\n')
 }
 
-function renderTool(tool: BrowserToolName, value: unknown): HostContentBlock[] {
+function renderTool(tool: BrowserToolName, value: unknown, args: unknown): HostContentBlock[] {
   try {
     if (!isRecord(value)) return [textBlock('Error (internal-error): The Browser tool returned an invalid result.')]
     if (value.ok === false) {
       return [textBlock(typeof value.summary === 'string' ? value.summary : 'Error (internal-error): The Browser tool failed.')]
     }
     if (tool === 'browser_snapshot') return [textBlock(renderSnapshot(value))]
-    if (tool === 'browser_annotations') return [textBlock(renderAnnotations(value))]
+    if (tool === 'browser_annotations') return [textBlock(renderAnnotations(value, args))]
     if (tool === 'browser_annotate') return [textBlock(renderAnnotate(value))]
     const lines = [typeof value.summary === 'string' ? value.summary : 'Browser action completed.']
-    if (isRecord(value.page)) lines.push(...pageLine(value.page))
+    const rawPageUrl = tool === 'browser_navigate'
+    if (isRecord(value.page)) lines.push(...pageLine(value.page, rawPageUrl))
     return [textBlock(lines.join('\n'))]
   } catch {
     return [textBlock('Error (internal-error): The Browser tool result could not be rendered.')]
@@ -617,7 +745,7 @@ export function createBrowserToolDefinitions(bridge: BrowserBridge): HostToolDef
       parameters,
       output: {
         schema: outputSchema(success),
-        render: (_args, value) => renderTool(tool, value),
+        render: (args, value) => renderTool(tool, value, args),
       },
       timeoutMs,
       execute,

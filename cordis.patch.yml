@@ -1,5 +1,7 @@
-# Browser Annotator bundle patch: inserts the empty Host row that mounts the
-# bundle. All behavior lives in the Client half (`./client`).
+# Browser Annotator bundle patch: inserts the Host row that registers the eight
+# browser tools and the local same-origin bridge routes. The Client half
+# (`./client`) takes over the built-in Browser body/title and runs the page
+# agent; all plugin behavior ships in this one package.
 - insert:
     - id: dsh-browser-annotator
       name: 'dsh-browser-annotator'

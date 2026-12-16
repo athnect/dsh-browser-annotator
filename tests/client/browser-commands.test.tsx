@@ -341,6 +341,21 @@ describe('Browser command handler core', () => {
       ok: false,
       error: { code: 'browser-hidden' },
     })
+
+    const fullBatch = setup()
+    fullBatch.batchItems.push(
+      ...Array.from({ length: LIMITS.maxItems }, (_, index) => pending({ id: `full-${index}`, order: index + 1 })),
+    )
+    const pick = vi.fn(async () => ({
+      ok: true as const,
+      selection: pending(),
+      pendingCount: 1,
+    }))
+    fullBatch.deps.pickInteractive = pick
+    expect(
+      await execute(fullBatch.deps, 'annotate', { target: undefined, mode: 'element', comment: '' }),
+    ).toMatchObject({ ok: false, error: { code: 'selection-limit' } })
+    expect(pick).not.toHaveBeenCalled()
   })
 
   it('maps thrown errors and rejects malformed results', async () => {

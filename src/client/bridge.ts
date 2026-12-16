@@ -6,6 +6,7 @@ import {
   type BridgeReply,
 } from '../shared/bridge'
 import type { BridgeCommandName, BrowserErrorCode, CommandArgs, NavigateCommandArgs } from '../shared/tools'
+import { parseBrowserAddress } from './address'
 
 export interface SidebarRightLike {
   mounted: { getSnapshot(): string | undefined }
@@ -25,7 +26,7 @@ export interface BrowserTabExecutor {
 
 export interface TabRegistry {
   register(executor: BrowserTabExecutor): () => void
-  markActive(tabId: string): void
+  markActive(sessionId: string, tabId: string): void
   select(sessionId: string): BrowserTabExecutor | undefined
   waitFor(sessionId: string, timeoutMs: number): Promise<BrowserTabExecutor | undefined>
 }
@@ -58,6 +59,7 @@ export function createTabRegistry(): TabRegistry {
   let clock = 0
   const entries = new Map<string, TabEntry>()
   const waiters = new Set<TabWaiter>()
+  const entryKey = (sessionId: string, tabId: string): string => `${sessionId}\u0000${tabId}`
 
   function select(sessionId: string): BrowserTabExecutor | undefined {
     let best: TabEntry | undefined
@@ -81,14 +83,15 @@ export function createTabRegistry(): TabRegistry {
 
   return {
     register(executor) {
-      entries.set(executor.tabId, { executor, activeAt: ++clock })
+      entries.set(entryKey(executor.sessionId, executor.tabId), { executor, activeAt: ++clock })
       resolveWaiters(executor.sessionId)
       return () => {
-        if (entries.get(executor.tabId)?.executor === executor) entries.delete(executor.tabId)
+        const key = entryKey(executor.sessionId, executor.tabId)
+        if (entries.get(key)?.executor === executor) entries.delete(key)
       }
     },
-    markActive(tabId) {
-      const entry = entries.get(tabId)
+    markActive(sessionId, tabId) {
+      const entry = entries.get(entryKey(sessionId, tabId))
       if (entry !== undefined) entry.activeAt = ++clock
     },
     select,
@@ -173,6 +176,14 @@ export function createBridgeRouter(options: {
             await fail(command.id, 'browser-not-open', 'Open the Browser tab in this session first.')
             return
           }
+          const address = parseBrowserAddress(
+            navigateArgs.url ?? '',
+            typeof window !== 'undefined' ? window.location.origin : '',
+          )
+          if (!address.ok) {
+            await fail(command.id, 'invalid-url', 'Enter a valid HTTP(S) URL.')
+            return
+          }
           ensureExpanded()
           try {
             sidebar.openTab('browser', { revealIfOpened: false })
@@ -194,7 +205,7 @@ export function createBridgeRouter(options: {
           await fail(command.id, 'browser-hidden', 'The Browser tab could not be brought into view.')
           return
         }
-        options.registry.markActive(executor.tabId)
+        options.registry.markActive(command.sessionId, executor.tabId)
         executor.activate()
         await Promise.resolve()
         if (entry.cancelled) return

@@ -53,6 +53,7 @@ export interface FakeWebview extends HTMLElement {
   reload(): void
   executeJavaScript: ReturnType<typeof vi.fn>
   capturePage: ReturnType<typeof vi.fn>
+  clearHistory: ReturnType<typeof vi.fn>
   sendInputEvent: ReturnType<typeof vi.fn> | undefined
   insertText: ReturnType<typeof vi.fn> | undefined
   reloadCalls: number
@@ -60,6 +61,8 @@ export interface FakeWebview extends HTMLElement {
   goForwardCalls: number
   emitDomReady(): void
   emitPageNavigation(url: string, title?: string): void
+  emitInPageNavigation(url: string, title?: string): void
+  emitCrash(): void
   emitStartLoading(): void
   emitStopLoading(): void
   emitTitle(title: string): void
@@ -204,6 +207,21 @@ function fakeWebview(
     }, 0)
   }
 
+  view.emitInPageNavigation = (nextUrl: string, nextTitle = initialTitle) => {
+    url = nextUrl
+    title = nextTitle
+    const start = new Event('did-start-navigation')
+    Object.assign(start, { url: nextUrl, isMainFrame: true, isInPlace: true })
+    view.dispatchEvent(start)
+    const inPage = new Event('did-navigate-in-page')
+    Object.assign(inPage, { url: nextUrl, isMainFrame: true })
+    view.dispatchEvent(inPage)
+  }
+
+  view.emitCrash = () => {
+    view.dispatchEvent(new Event('render-process-gone'))
+  }
+
   view.loadURL = vi.fn(async (nextUrl: string) => {
     view.loadURLs.push(nextUrl)
     if (!autoNavigate) return
@@ -268,6 +286,7 @@ function fakeWebview(
     if (view.captureFails) throw new Error('capture failed')
     return { toDataURL: () => PNG_DATA_URL }
   })
+  view.clearHistory = vi.fn()
   view.sendInputEvent = undefined
   view.insertText = undefined
 

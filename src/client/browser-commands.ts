@@ -175,6 +175,9 @@ export function createBrowserCommandHandler(deps: BrowserCommandDeps): BrowserCo
   ): Promise<BridgeCommandOutcome> {
     if (signal.aborted) return failure('cancelled', 'The browser command was cancelled.')
     if (!deps.isVisible()) return failure('browser-hidden', 'The Browser tab is not visible.')
+    if (deps.batch.list().length >= LIMITS.maxItems) {
+      return failure('selection-limit', 'Selection limit reached (12).')
+    }
     const controller = new AbortController()
     const onAbort = (): void => controller.abort()
     signal.addEventListener('abort', onAbort, { once: true })

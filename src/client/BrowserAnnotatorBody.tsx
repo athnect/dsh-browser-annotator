@@ -65,6 +65,7 @@ type AgentState = 'ready' | 'unavailable' | 'failed' | 'loading'
 interface WebviewNavigationEvent extends Event {
   url?: string
   isMainFrame?: boolean
+  isInPlace?: boolean
 }
 
 interface WebviewTitleEvent extends Event {
@@ -353,6 +354,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     let epoch = 0
     let attemptInFlight: Promise<boolean> | null = null
     let abortListener: (() => void) | null = null
+    let firstDocument = true
 
     setGuest('acquiring')
     setGuestError('')
@@ -472,6 +474,14 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       try {
         const nextUrl = typeof urlHint === 'string' && urlHint !== '' ? urlHint : view.getURL()
         if (typeof nextUrl === 'string' && nextUrl !== '' && !nextUrl.startsWith('about:')) {
+          if (firstDocument) {
+            firstDocument = false
+            try {
+              view.clearHistory?.()
+            } catch {
+              // History maintenance is best-effort.
+            }
+          }
           currentUrlRef.current = nextUrl
           setCurrentUrl(nextUrl)
           setAddress(nextUrl)
@@ -508,8 +518,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     const clearManualMode = (): void => {
       if (modeRef.current === null) return
       commandHandlerRef.current?.cancelPending('cancelled')
-      modeRef.current = null
-      setMode(null)
+      applyMode(null)
     }
 
     const attemptAgent = (): Promise<boolean> => {
@@ -584,6 +593,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       epoch += 1
       attemptInFlight = null
       localAgentFailed = false
+      agentFailedRef.current = false
       setAgentFailed(false)
       setAgentFailureReason(null)
       void injectAndFlush()
@@ -607,6 +617,10 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
           if (cancelled) return
           const navigation = event as WebviewNavigationEvent
           if (navigation.isMainFrame === false) return
+          if (navigation.isInPlace === true) {
+            clearManualMode()
+            return
+          }
           navEpochRef.current += 1
           clearManualMode()
           resetAgent()
@@ -659,6 +673,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
           if (cancelled) return
           const failure = event as WebviewFailEvent
           if (failure.isMainFrame === true && failure.errorCode !== -3) {
+            commandHandlerRef.current?.cancelPending('cancelled')
             loadErrorRef.current = tRef.current('browser.loadFailed')
             setLoadError(loadErrorRef.current)
             loadingRef.current = false
@@ -673,6 +688,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
         })
         const lost = (): void => {
           if (cancelled) return
+          commandHandlerRef.current?.cancelPending('cancelled')
           setGuest('failed')
           setGuestError(tRef.current('browser.guestFailed'))
           loadingRef.current = false
@@ -680,6 +696,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
           epoch += 1
           attemptInFlight = null
           localAgentFailed = false
+          agentFailedRef.current = false
           setAgentFailed(false)
           setAgentFailureReason(null)
           updateAgentReady(false)
@@ -918,10 +935,10 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
         fail(new BrowserCommandFailure('navigation-failed', 'The page could not be reloaded.'))
       }
     }
-    const started = await waitForCondition(() => navEpochRef.current > before, 10_000, signal)
+    const started = await waitForCondition(() => navEpochRef.current > before, 7000, signal)
     if (started === 'aborted') fail(new BrowserCommandFailure('cancelled', 'The browser command was cancelled.'))
     if (started === 'timeout') fail(new BrowserCommandFailure('navigation-timeout', 'The page did not start loading in time.'))
-    const loaded = await waitForCondition(() => !loadingRef.current, 10_000, signal)
+    const loaded = await waitForCondition(() => !loadingRef.current, 7000, signal)
     if (loaded === 'aborted') fail(new BrowserCommandFailure('cancelled', 'The browser command was cancelled.'))
     if (loaded === 'timeout') fail(new BrowserCommandFailure('navigation-timeout', 'The page did not finish loading in time.'))
     if (loadErrorRef.current !== '') throw new BrowserCommandFailure('navigation-failed', loadErrorRef.current)
@@ -956,6 +973,9 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     }
     if (typeof outcome.value !== 'string') {
       return { ok: false, error: { code: 'internal-error', message: 'The page returned an invalid result.' } }
+    }
+    if (outcome.value.length > LIMITS.maxAgentResultLength) {
+      return { ok: false, error: { code: 'internal-error', message: 'The page returned a result that was too large.' } }
     }
     let raw: unknown
     try {
@@ -1191,9 +1211,14 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
   }, [marks, agentReady, guest])
 
   const canPick =
-    guest === 'ready' && agentReady && currentUrl !== '' && parseBrowserAddress(currentUrl, window.location.origin).ok
+    guest === 'ready' &&
+    agentReady &&
+    !agentPickActive &&
+    currentUrl !== '' &&
+    parseBrowserAddress(currentUrl, window.location.origin).ok
 
   const toggleMode = (nextMode: PickMode): void => {
+    if (interactiveRef.current !== null) return
     if (mode === nextMode) {
       applyMode(null)
       return
@@ -1203,6 +1228,10 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
   }
 
   const clearPicks = (): void => {
+    if (interactiveRef.current !== null) {
+      commandHandlerRef.current?.cancelPending('cancelled')
+      return
+    }
     applyMode(null)
   }
 
@@ -1251,6 +1280,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
 
   const handleSendNow = async (): Promise<void> => {
     if (working) return
+    if (interactiveRef.current !== null) commandHandlerRef.current?.cancelPending('cancelled')
     if (batchRef.current.items.length === 0) {
       setStatus({ text: tRef.current('send.empty'), tone: 'error' })
       return
@@ -1408,13 +1438,13 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       },
     }
     const dispose = bridgeHandle.registerTab(executor)
-    bridgeHandle.markTabActive(tab.id)
+    bridgeHandle.markTabActive(sessionId, tab.id)
     return dispose
   }, [sessionId, tab.id])
 
   React.useEffect(() => {
-    props.bridge?.markTabActive(tab.id)
-  }, [currentUrl, props.bridge, tab.id])
+    if (tab.visible !== false) props.bridge?.markTabActive(sessionId, tab.id)
+  }, [currentUrl, props.bridge, sessionId, tab.id, tab.visible])
 
   const externalUrl =
     currentUrl !== '' && parseBrowserAddress(currentUrl, window.location.origin).ok ? currentUrl : undefined
@@ -1474,8 +1504,8 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       className="dsh-browser-annotator-root"
       data-browser-agent={agentState}
       data-browser-url={currentUrl}
-      onPointerDown={() => props.bridge?.markTabActive(tab.id)}
-      onFocus={() => props.bridge?.markTabActive(tab.id)}
+      onPointerDown={() => props.bridge?.markTabActive(sessionId, tab.id)}
+      onFocus={() => props.bridge?.markTabActive(sessionId, tab.id)}
     >
       <style>{STYLES}</style>
       <BrowserBar

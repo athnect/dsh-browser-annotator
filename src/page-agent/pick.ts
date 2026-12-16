@@ -297,6 +297,7 @@ export function installAgent(): InternalAgentApi {
 
   function arm(nextMode: PickMode): boolean {
     if (nextMode !== 'element' && nextMode !== 'region') return false
+    if (!armed) queue.length = 0
     armed = true
     mode = nextMode
     drag = null

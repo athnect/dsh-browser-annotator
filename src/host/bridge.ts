@@ -127,7 +127,14 @@ export function createBrowserBridge(options: { maxPending?: number } = {}): Brow
         entry.onAbort = () => settle(id, error('cancelled', 'The browser command was cancelled.'), 'cancelled')
         request.signal.addEventListener('abort', entry.onAbort, { once: true })
         entry.timer = setTimeout(() => {
-          settle(id, error('timeout', 'The Browser did not respond before the tool timed out.'), 'timeout')
+          settle(
+            id,
+            error(
+              'timeout',
+              'The Browser did not respond before the tool timed out. Open the target session and Browser tab, then retry.',
+            ),
+            'timeout',
+          )
         }, timeoutMs)
         ;(entry.timer as { unref?: () => void }).unref?.()
         broadcast({ v: 1, type: 'command', id, sessionId: request.sessionId, name: request.name, args, timeoutMs })

@@ -113,7 +113,7 @@ describe('client bridge router', () => {
     const { sidebar, state, calls } = createSidebar({ expanded: false })
     const { executor, state: executorState } = createExecutor()
     registry.register(executor)
-    registry.markActive('tab-1')
+    registry.markActive('session-1', 'tab-1')
     const router = createBridgeRouter({ sidebarRight: sidebar, registry, reply })
 
     await router.handleCommand(command('cmd-1'))
@@ -138,11 +138,11 @@ describe('client bridge router', () => {
     const second = createExecutor({ tabId: 'tab-2' })
     registry.register(first.executor)
     registry.register(second.executor)
-    registry.markActive('tab-1')
+    registry.markActive('session-1', 'tab-1')
     const router = createBridgeRouter({ sidebarRight: sidebar, registry, reply })
 
     await router.handleCommand(command('cmd-1'))
-    registry.markActive('tab-2')
+    registry.markActive('session-1', 'tab-2')
     await router.handleCommand(command('cmd-2'))
     expect(first.executor.execute).toHaveBeenCalledTimes(1)
     expect(second.executor.execute).toHaveBeenCalledTimes(1)
@@ -152,6 +152,27 @@ describe('client bridge router', () => {
     expect(first.executor.execute).toHaveBeenCalledTimes(1)
     expect(second.executor.execute).toHaveBeenCalledTimes(1)
     expect(replies).toHaveLength(2)
+  })
+
+  it('keeps the same tab id distinct across sessions', async () => {
+    const { registry, reply } = setup()
+    const { sidebar, state } = createSidebar()
+    const first = createExecutor({ sessionId: 'session-1', tabId: 'tab-1' })
+    const second = createExecutor({ sessionId: 'session-2', tabId: 'tab-1' })
+    registry.register(first.executor)
+    registry.register(second.executor)
+    registry.markActive('session-1', 'tab-1')
+    registry.markActive('session-2', 'tab-1')
+    const router = createBridgeRouter({ sidebarRight: sidebar, registry, reply })
+
+    await router.handleCommand(command('cmd-1', 'snapshot', {}, 'session-1'))
+    expect(first.executor.execute).toHaveBeenCalledTimes(1)
+    expect(second.executor.execute).not.toHaveBeenCalled()
+
+    state.mounted = 'session-2'
+    await router.handleCommand(command('cmd-2', 'snapshot', {}, 'session-2'))
+    expect(first.executor.execute).toHaveBeenCalledTimes(1)
+    expect(second.executor.execute).toHaveBeenCalledTimes(1)
   })
 
   it('opens a Browser tab for navigate open when none exists', async () => {
@@ -200,6 +221,24 @@ describe('client bridge router', () => {
       },
     ])
     expect(router.isBusy()).toBe(false)
+  })
+
+  it('rejects an invalid navigate URL before opening a tab', async () => {
+    const { registry, replies, reply } = setup()
+    const { sidebar, calls } = createSidebar()
+    const router = createBridgeRouter({ sidebarRight: sidebar, registry, reply })
+    await router.handleCommand(
+      command('cmd-bad', 'navigate', { action: 'open', url: 'javascript:alert(1)' }),
+    )
+    expect(calls.open).toHaveLength(0)
+    expect(replies).toEqual([
+      {
+        v: 1,
+        id: 'cmd-bad',
+        ok: false,
+        error: expect.objectContaining({ code: 'invalid-url' }),
+      },
+    ])
   })
 
   it('replies browser-not-open for other commands and browser-hidden when focus cannot reveal', async () => {

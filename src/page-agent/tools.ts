@@ -146,6 +146,24 @@ function clickElement(element: Element): void {
   else element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
 }
 
+function verifyVisibleTarget(element: Element, deps: ToolSurfaceDeps): AgentRunOutcome | null {
+  if (!element.isConnected) return fail('stale-ref', 'That element is no longer on the page. Take a new snapshot.')
+  if (isElementHidden(element)) return fail('invalid-target', 'That element is no longer visible.')
+  const rect = deps.toViewportRect(element.getBoundingClientRect())
+  if (rect.width <= 0 || rect.height <= 0) return fail('invalid-target', 'That element has no visible area.')
+  return null
+}
+
+function activeElementIs(element: Element): boolean {
+  let active = document.activeElement
+  for (let depth = 0; active !== null && depth < 16; depth += 1) {
+    const inner = active.shadowRoot?.activeElement ?? null
+    if (inner === null || inner === active) break
+    active = inner
+  }
+  return active === element || (active !== null && element.contains(active))
+}
+
 export function createToolSurface(deps: ToolSurfaceDeps): ToolSurface {
   let refs = new Map<string, Element>()
 
@@ -226,6 +244,8 @@ export function createToolSurface(deps: ToolSurfaceDeps): ToolSurface {
   function annotateRef(command: Extract<AgentRunCommand, { action: 'annotate_ref' }>): AgentRunOutcome {
     const element = lookup(command.ref)
     if (element === null) return stale()
+    const visible = verifyVisibleTarget(element, deps)
+    if (visible !== null) return visible
     const rect = deps.toViewportRect(element.getBoundingClientRect())
     const captured = describeElement(element)
     const selection: RawSelection = {
@@ -255,7 +275,11 @@ export function createToolSurface(deps: ToolSurfaceDeps): ToolSurface {
     const element = lookup(command.ref)
     if (element === null) return stale()
     if (isDisabled(element)) return fail('target-disabled', 'That control is disabled.')
+    const visible = verifyVisibleTarget(element, deps)
+    if (visible !== null) return visible
     scrollIntoViewSafely(element)
+    const afterScroll = verifyVisibleTarget(element, deps)
+    if (afterScroll !== null) return afterScroll
     const rect = deps.toViewportRect(element.getBoundingClientRect())
     return {
       ok: true,
@@ -272,7 +296,11 @@ export function createToolSurface(deps: ToolSurfaceDeps): ToolSurface {
     const element = lookup(command.ref)
     if (element === null) return stale()
     if (isDisabled(element)) return fail('target-disabled', 'That control is disabled.')
+    const visible = verifyVisibleTarget(element, deps)
+    if (visible !== null) return visible
     scrollIntoViewSafely(element)
+    const afterScroll = verifyVisibleTarget(element, deps)
+    if (afterScroll !== null) return afterScroll
     const target = targetFor(element, command.ref)
     clickElement(element)
     return { ok: true, action: 'click_fallback', target }
@@ -283,14 +311,18 @@ export function createToolSurface(deps: ToolSurfaceDeps): ToolSurface {
     if (element === null) return stale()
     const code = typeError(element)
     if (code !== null) return fail(code, code === 'target-disabled' ? 'That control is disabled.' : 'That element cannot receive typed text.')
+    const visible = verifyVisibleTarget(element, deps)
+    if (visible !== null) return visible
     scrollIntoViewSafely(element)
     const target = targetFor(element, command.ref)
     if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+      element.focus()
+      if (!activeElementIs(element)) return fail('invalid-target', 'That element could not be focused for typing.')
       setNativeValue(element, '')
       dispatchInput(element, false)
-      element.focus()
     } else if (element instanceof HTMLElement) {
       element.focus()
+      if (!activeElementIs(element)) return fail('invalid-target', 'That element could not be focused for typing.')
       element.textContent = ''
       dispatchInput(element, false)
     }
@@ -302,14 +334,18 @@ export function createToolSurface(deps: ToolSurfaceDeps): ToolSurface {
     if (element === null) return stale()
     const code = typeError(element)
     if (code !== null) return fail(code, code === 'target-disabled' ? 'That control is disabled.' : 'That element cannot receive typed text.')
+    const visible = verifyVisibleTarget(element, deps)
+    if (visible !== null) return visible
     scrollIntoViewSafely(element)
     const target = targetFor(element, command.ref)
     if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
       element.focus()
+      if (!activeElementIs(element)) return fail('invalid-target', 'That element could not be focused for typing.')
       setNativeValue(element, command.text)
       dispatchInput(element, true)
     } else if (element instanceof HTMLElement) {
       element.focus()
+      if (!activeElementIs(element)) return fail('invalid-target', 'That element could not be focused for typing.')
       element.textContent = command.text
       dispatchInput(element, true)
     }
@@ -323,12 +359,16 @@ export function createToolSurface(deps: ToolSurfaceDeps): ToolSurface {
     const keydown = new KeyboardEvent('keydown', { key: command.key, bubbles: true, cancelable: true })
     const allowed = target.dispatchEvent(keydown)
     if (allowed && command.key === 'Enter') {
-      const form = target.closest('form') ?? (target instanceof HTMLInputElement ? target.form : null)
-      if (form !== null && typeof form.requestSubmit === 'function') {
-        try {
-          form.requestSubmit()
-        } catch {
-          // Best-effort fallback only.
+      const multiline =
+        target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && target.isContentEditable)
+      if (!multiline) {
+        const form = target.closest('form') ?? (target instanceof HTMLInputElement ? target.form : null)
+        if (form !== null && typeof form.requestSubmit === 'function') {
+          try {
+            form.requestSubmit()
+          } catch {
+            // Best-effort fallback only.
+          }
         }
       }
     }
@@ -340,6 +380,8 @@ export function createToolSurface(deps: ToolSurfaceDeps): ToolSurface {
     if (command.ref !== undefined) {
       const element = lookup(command.ref)
       if (element === null) return stale()
+      const visible = verifyVisibleTarget(element, deps)
+      if (visible !== null) return visible
       scrollIntoViewSafely(element)
       return { ok: true, action: 'scroll', scroll: scrollPoint(), target: targetFor(element, command.ref) }
     }

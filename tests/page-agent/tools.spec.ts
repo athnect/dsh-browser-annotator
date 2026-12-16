@@ -190,6 +190,7 @@ test('types into inputs and contenteditable through fallback commands', async ({
   const prepared = await run(page, { action: 'prepare_type', ref: title.ref })
   expect(prepared).toMatchObject({ ok: true, action: 'prepare_type', target: { ref: title.ref } })
   expect(await page.locator('#title').inputValue()).toBe('')
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe('title')
 
   const typed = await run(page, { action: 'type_fallback', ref: title.ref, text: 'Hello' })
   expect(typed).toMatchObject({ ok: true, action: 'type_fallback', target: { ref: title.ref }, length: 5 })
@@ -221,6 +222,82 @@ test('presses fallback keys and dispatches form submit on Enter', async ({ page 
 
   const invalid = await run(page, { action: 'press_fallback', key: 'F1' })
   expect(invalid).toMatchObject({ ok: false, error: { code: 'invalid-command' } })
+
+  await page.evaluate(() => {
+    ;(document.getElementById('form-notes') as HTMLTextAreaElement).focus()
+  })
+  const multiline = await run(page, { action: 'press_fallback', key: 'Enter' })
+  expect(multiline).toMatchObject({ ok: true, action: 'press_fallback', key: 'Enter' })
+  expect(await page.evaluate(() => (window as unknown as WindowWithAgent).__toolSubmits)).toBe(1)
+})
+
+test('rejects hidden, removed, and unfocusable targets without mutating them', async ({ page }) => {
+  await openFixture(page)
+  const outcome = await snapshot(page)
+  const save = findElement(outcome, 'Save')
+  const title = findElement(outcome, 'Title')
+
+  await page.evaluate(() => {
+    const saveButton = document.getElementById('save')!
+    const titleInput = document.getElementById('title')!
+    saveButton.style.display = 'none'
+    titleInput.style.display = 'none'
+    ;(document.getElementById('form-input') as HTMLInputElement).focus()
+  })
+  expect(await run(page, { action: 'prepare_click', ref: save.ref })).toMatchObject({
+    ok: false,
+    error: { code: 'invalid-target' },
+  })
+  expect(await run(page, { action: 'click_fallback', ref: save.ref })).toMatchObject({
+    ok: false,
+    error: { code: 'invalid-target' },
+  })
+  expect(await run(page, { action: 'annotate_ref', ref: save.ref })).toMatchObject({
+    ok: false,
+    error: { code: 'invalid-target' },
+  })
+  expect(await run(page, { action: 'prepare_type', ref: title.ref })).toMatchObject({
+    ok: false,
+    error: { code: 'invalid-target' },
+  })
+  expect(await page.locator('#title').inputValue()).toBe('Old')
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe('form-input')
+
+  await page.evaluate(() => {
+    document.getElementById('save')!.remove()
+  })
+  expect(await run(page, { action: 'prepare_click', ref: save.ref })).toMatchObject({
+    ok: false,
+    error: { code: 'stale-ref' },
+  })
+  expect(await run(page, { action: 'annotate_ref', ref: save.ref })).toMatchObject({
+    ok: false,
+    error: { code: 'stale-ref' },
+  })
+})
+
+test('redacts and bounds explicit page roles in snapshots and annotations', async ({ page }) => {
+  await openFixture(page)
+  await page.evaluate(() => {
+    const button = document.createElement('button')
+    button.id = 'role-target'
+    button.textContent = 'Role target'
+    button.setAttribute('aria-label', 'Role target')
+    button.setAttribute('role', `token=abc123def456${'x'.repeat(160)}`)
+    document.querySelector('main')!.appendChild(button)
+  })
+  const outcome = await snapshot(page)
+  const target = findElement(outcome, 'Role target')
+  expect(target.role).toBeDefined()
+  expect(target.role!.length).toBeLessThanOrEqual(LIMITS.maxRoleLength)
+  expect(target.role).not.toContain('abc123def456')
+
+  const annotation = await run(page, { action: 'annotate_ref', ref: target.ref })
+  expect(annotation.ok).toBe(true)
+  if (annotation.ok && annotation.action === 'annotate_ref') {
+    expect(annotation.selection.element?.role?.length ?? 0).toBeLessThanOrEqual(LIMITS.maxRoleLength)
+    expect(annotation.selection.element?.role).not.toContain('abc123def456')
+  }
 })
 
 test('scrolls by direction and by ref', async ({ page }) => {

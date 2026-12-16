@@ -47,7 +47,7 @@ After installing, open or reload a session and open the built-in **Browser** tab
 ## Manual workflow
 
 1. Open the built-in **Browser** tab, enter an `http://` or `https://` address, or a bare host such as `example.com`, and press **Go**.
-2. Use **Pick element** or **Pick region** on the page. Picking stays active until you select, press `Escape`, stop picking, hide the tab, or navigate.
+2. Use **Pick element** or **Pick region** on the page. Picking stays active after a selection so you can pick more; it stops when you choose **Stop picking**, press `Escape`, hide the tab, or navigate.
 3. Open the count button in the annotation row to show the selection panel. Add a comment to each item if useful.
 4. Choose **Add to prompt** to quote the batch into the composer draft, or **Send now** to send one user message through DSH's session prompt API.
 5. Check **Include screenshot** before **Send now** to attach one viewport screenshot of the current page. Screenshots are off by default and are never taken by agent tools.
@@ -97,7 +97,7 @@ Browser Annotator adds no plugin-level approval prompt. Mutating tools (`click`,
 - **No arbitrary page scripting tool.** Agent tools use snapshot refs and page-agent commands; there is no CSS selector, JavaScript evaluation, cookie, storage, header, credential, or form-value tool.
 - **Bounded page exposure.** Snapshot elements are limited to visible semantic/interactive candidates and open shadow roots; hidden, `aria-hidden`, `inert`, CSS-hidden, zero-area, overlay-host, password, file, and hidden input elements are excluded. Names, text, titles, URLs, and excerpts are redacted and bounded. Password and file inputs are never exposed to a ref.
 - **Untrusted page content.** Tool results mark page-derived content as untrusted evidence. User comments are JSON-quoted as user text. Rendered tool text is bounded by the snapshot and annotation limits.
-- **Model-facing URLs are redacted.** Scheme, host, port, and path are kept; query values become `redacted`; hash-route fragments are kept with the same query rule; other fragments are omitted.
+- **Model-facing URLs are redacted in snapshot and annotation context.** Scheme, host, port, and path are kept; query values become `redacted`; hash-route fragments are kept with the same query rule; other fragments are omitted. `browser_navigate` is the exception: its result includes the observed page URL after navigation so the agent can see where it landed.
 - **Local selection state.** Pending annotations live in memory; address/title checkpoints live in `localStorage` under `dsh-browser-annotator.checkpoint.v1:<sessionId>:<tabId>`. Cookies, page storage, form values, and native history are not copied.
 - **Opt-in screenshot.** A screenshot is captured only when the user checks **Include screenshot** and chooses **Send now**, and is uploaded through DSH's existing attachment upload for that session. Agent tools cannot capture screenshots.
 - **Browser tools act on what you see.** Commands reveal and focus the target Browser tab before acting; they do not silently mutate a background session. Interactive picks require the tab to remain visible and resolve `browser-hidden` if it is hidden while waiting.
@@ -120,6 +120,7 @@ Browser Annotator adds no plugin-level approval prompt. Mutating tools (`click`,
 - HTTP and HTTPS pages only. Bare hosts are normalized to `https://`; credentials, non-HTTP schemes, and the DSH application origin are rejected.
 - Iframe contents are not entered; an iframe element itself can be selected. Closed shadow roots are not entered; open shadow roots are supported.
 - Agent element targets are snapshot refs only; region targets are viewport rectangles. There is no arbitrary selector, point click, or JavaScript evaluation tool.
+- `browser_navigate` reports the observed page URL after navigation; other tool page context and annotation context redact URL query values and non-route fragments.
 - Typing supports text-like inputs, textareas, and contenteditable elements. Password, file, hidden, checkbox, radio, and other non-text controls are rejected.
 - Agent annotation tools add to the pending batch but cannot add a prompt quote or send a message.
 - The optional screenshot is a viewport of the current page only; selections from other pages are text-only in the context.

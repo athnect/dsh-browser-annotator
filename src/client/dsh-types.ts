@@ -89,7 +89,7 @@ export interface BrowserTabProps {
 
 export interface BrowserBridgeHandle {
   registerTab(executor: BrowserTabExecutor): () => void
-  markTabActive(tabId: string): void
+  markTabActive(sessionId: string, tabId: string): void
 }
 
 export interface WebviewElement extends HTMLElement {
@@ -104,6 +104,7 @@ export interface WebviewElement extends HTMLElement {
   reload(): void
   executeJavaScript(code: string, userGesture?: boolean): Promise<unknown>
   capturePage(): Promise<{ toDataURL(): string }>
+  clearHistory?(): void
   sendInputEvent?(event: WebviewInputEvent): Promise<void> | void
   insertText?(text: string): Promise<void> | void
 }
