@@ -1,0 +1,5 @@
+# Browser Annotator bundle patch: inserts the empty Host row that mounts the
+# bundle. All behavior lives in the Client half (`./client`).
+- insert:
+    - id: dsh-browser-annotator
+      name: 'dsh-browser-annotator'
