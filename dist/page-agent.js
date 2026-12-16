@@ -2,6 +2,7 @@
 (() => {
   // src/shared/contract.ts
   var PROTOCOL_VERSION = 1;
+  var AGENT_API_VERSION = 2;
   var AGENT_GLOBAL = "__DSH_BROWSER_ANNOTATOR__";
   var LIMITS = {
     maxItems: 12,
@@ -27,7 +28,16 @@
     maxShadowPathLength: 8,
     maxShadowPathEntryLength: 200,
     maxQueuedEvents: 32,
-    maxDrainLength: 512e3
+    maxDrainLength: 512e3,
+    maxSnapshotElements: 80,
+    maxSnapshotTextLength: 4e3,
+    maxSnapshotLabelLength: 160,
+    maxTypeTextLength: 4e3,
+    maxScrollAmount: 5e3,
+    maxBridgeBodyBytes: 1048576,
+    maxPendingBridgeCommands: 8,
+    maxAgentRunLength: 131072,
+    maxAgentResultLength: 1048576
   };
   var STYLE_ALLOWLIST = [
     "color",
@@ -812,6 +822,41 @@
   function labelForElement(element) {
     return redactSecrets(labelFor(element, accessibleName(element)));
   }
+  function snapshotRect(element) {
+    const rect = element.getBoundingClientRect();
+    return {
+      x: Number.isFinite(rect.x) ? rect.x : 0,
+      y: Number.isFinite(rect.y) ? rect.y : 0,
+      width: Math.max(0, Number.isFinite(rect.width) ? rect.width : 0),
+      height: Math.max(0, Number.isFinite(rect.height) ? rect.height : 0)
+    };
+  }
+  function elementDisabled(element) {
+    const control = element;
+    return control.disabled === true || (element.getAttribute("aria-disabled") ?? "").toLowerCase() === "true";
+  }
+  function snapshotElementSummary(element, ref) {
+    const tag = element.tagName.toLowerCase();
+    const role = computedRole(element);
+    const name = redactSecrets(accessibleName(element)).slice(0, LIMITS.maxSnapshotLabelLength);
+    const text = redactSecrets(visibleText(element, LIMITS.maxSnapshotLabelLength)).slice(0, LIMITS.maxSnapshotLabelLength);
+    const summary = {
+      ref,
+      tag,
+      rect: snapshotRect(element),
+      disabled: elementDisabled(element)
+    };
+    if (role !== null && role !== "") summary.role = role;
+    if (name !== "") summary.name = name;
+    if (text !== "") summary.text = text;
+    return summary;
+  }
+  function snapshotPageText(maxLength) {
+    if (maxLength <= 0) return "";
+    const container = document.body ?? document.documentElement;
+    if (container === null) return "";
+    return visibleText(container, maxLength);
+  }
   function describeElement(element) {
     const tag = element.tagName.toLowerCase();
     const name = accessibleName(element);
@@ -887,8 +932,447 @@
     return text === "" ? {} : { text };
   }
 
-  // src/page-agent/pick.ts
+  // src/shared/tools.ts
+  var PRESS_KEYS = [
+    "Enter",
+    "Escape",
+    "Tab",
+    "Backspace",
+    "Delete",
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+    "Space"
+  ];
+  function isRecord(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+  function hasKeys(value, required, optional = []) {
+    if (!isRecord(value)) return false;
+    const allowed = /* @__PURE__ */ new Set([...required, ...optional]);
+    return Object.keys(value).every((key) => allowed.has(key)) && required.every((key) => key in value);
+  }
+  function isText(value, max, allowEmpty = true) {
+    return typeof value === "string" && value.length <= max && (allowEmpty || value.trim() !== "");
+  }
+  function isFiniteNumber(value) {
+    return typeof value === "number" && Number.isFinite(value);
+  }
+  function isIntegerInRange(value, min, max) {
+    return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+  }
+  function isRef(value) {
+    return typeof value === "string" && /^e[1-9][0-9]*$/.test(value);
+  }
+  function isPressKey(value) {
+    return typeof value === "string" && PRESS_KEYS.includes(value);
+  }
+  function isDirection(value) {
+    return value === "up" || value === "down" || value === "left" || value === "right";
+  }
+  function parseRect(value) {
+    if (!hasKeys(value, ["x", "y", "width", "height"])) return null;
+    const { x, y, width, height } = value;
+    if (!isFiniteNumber(x) || !isFiniteNumber(y) || !isFiniteNumber(width) || !isFiniteNumber(height)) return null;
+    if (width < 0 || height < 0) return null;
+    return { x, y, width, height };
+  }
+  function parseSnapshotArgs(raw) {
+    const includeText = raw.includeText === void 0 ? true : raw.includeText;
+    const maxElements = raw.maxElements === void 0 ? 40 : raw.maxElements;
+    const maxTextLength = raw.maxTextLength === void 0 ? 1500 : raw.maxTextLength;
+    if (typeof includeText !== "boolean") return null;
+    if (!isIntegerInRange(maxElements, 1, LIMITS.maxSnapshotElements)) return null;
+    if (!isIntegerInRange(maxTextLength, 0, LIMITS.maxSnapshotTextLength)) return null;
+    return { includeText, maxElements, maxTextLength };
+  }
+  function parseScrollArgs(raw) {
+    const hasRef = raw.ref !== void 0;
+    const hasDirection = raw.direction !== void 0;
+    if (hasRef === hasDirection) return null;
+    if (hasRef) {
+      if (raw.amount !== void 0 || !isRef(raw.ref)) return null;
+      return { ref: raw.ref };
+    }
+    if (!isDirection(raw.direction)) return null;
+    const amount = raw.amount === void 0 ? 600 : raw.amount;
+    if (!isIntegerInRange(amount, 1, LIMITS.maxScrollAmount)) return null;
+    return { direction: raw.direction, amount };
+  }
+  function parseAgentRunCommand(raw) {
+    if (!isRecord(raw) || typeof raw.action !== "string") return null;
+    switch (raw.action) {
+      case "snapshot": {
+        if (!hasKeys(raw, ["action"], ["includeText", "maxElements", "maxTextLength"])) return null;
+        const parsed = parseSnapshotArgs(raw);
+        return parsed === null ? null : { action: "snapshot", ...parsed };
+      }
+      case "annotate_ref": {
+        if (!hasKeys(raw, ["action", "ref"]) || !isRef(raw.ref)) return null;
+        return { action: "annotate_ref", ref: raw.ref };
+      }
+      case "annotate_region": {
+        if (!hasKeys(raw, ["action", "rect"])) return null;
+        const rect = parseRect(raw.rect);
+        return rect === null ? null : { action: "annotate_region", rect };
+      }
+      case "prepare_click":
+      case "click_fallback":
+      case "prepare_type": {
+        if (!hasKeys(raw, ["action", "ref"]) || !isRef(raw.ref)) return null;
+        return { action: raw.action, ref: raw.ref };
+      }
+      case "type_fallback": {
+        if (!hasKeys(raw, ["action", "ref", "text"])) return null;
+        if (!isRef(raw.ref) || !isText(raw.text, LIMITS.maxTypeTextLength, true)) return null;
+        return { action: "type_fallback", ref: raw.ref, text: raw.text };
+      }
+      case "press_fallback": {
+        if (!hasKeys(raw, ["action", "key"]) || !isPressKey(raw.key)) return null;
+        return { action: "press_fallback", key: raw.key };
+      }
+      case "scroll": {
+        if (!hasKeys(raw, ["action"], ["ref", "direction", "amount"])) return null;
+        const parsed = parseScrollArgs(raw);
+        return parsed === null ? null : { action: "scroll", ...parsed };
+      }
+      default:
+        return null;
+    }
+  }
+
+  // src/page-agent/tools.ts
+  var CANDIDATE_SELECTOR = [
+    "a[href]",
+    "button",
+    'input:not([type="hidden"]):not([type="password"]):not([type="file"])',
+    "select",
+    "textarea",
+    "summary",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "nav",
+    "main",
+    "header",
+    "footer",
+    "form",
+    "table",
+    "img[alt]",
+    '[contenteditable]:not([contenteditable="false"])',
+    "[role]",
+    "[aria-label]",
+    "[data-testid]",
+    "[data-test]",
+    "[data-qa]"
+  ].join(",");
+  var TEXT_INPUT_TYPES = /* @__PURE__ */ new Set([
+    "text",
+    "search",
+    "email",
+    "url",
+    "tel",
+    "number",
+    "date",
+    "datetime-local",
+    "month",
+    "time",
+    "week"
+  ]);
   function finiteOr(value, fallback) {
+    return Number.isFinite(value) ? value : fallback;
+  }
+  function scrollPoint() {
+    return { x: finiteOr(window.scrollX, 0), y: finiteOr(window.scrollY, 0) };
+  }
+  function fail(code, message) {
+    return { ok: false, error: { code, message } };
+  }
+  function isDisabled(element) {
+    const control = element;
+    return control.disabled === true || (element.getAttribute("aria-disabled") ?? "").toLowerCase() === "true";
+  }
+  function isTextTarget(element) {
+    if (element instanceof HTMLTextAreaElement) return true;
+    if (element instanceof HTMLInputElement) {
+      const type = (element.getAttribute("type") ?? "text").toLowerCase();
+      return TEXT_INPUT_TYPES.has(type);
+    }
+    return element instanceof HTMLElement && element.isContentEditable;
+  }
+  function typeError(element) {
+    if (isDisabled(element)) return "target-disabled";
+    if (!isTextTarget(element)) return "target-not-editable";
+    if (element instanceof HTMLInputElement && element.readOnly) return "target-not-editable";
+    if (element instanceof HTMLTextAreaElement && element.readOnly) return "target-not-editable";
+    return null;
+  }
+  function scrollIntoViewSafely(element) {
+    const rect = element.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.top >= 0 && rect.right <= Math.max(0, window.innerWidth) && rect.bottom <= Math.max(0, window.innerHeight)) {
+      return;
+    }
+    try {
+      element.scrollIntoView({ block: "center", inline: "center" });
+    } catch {
+      try {
+        element.scrollIntoView();
+      } catch {
+      }
+    }
+  }
+  function setNativeValue(element, value) {
+    const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+    if (typeof setter === "function") setter.call(element, value);
+    else element.value = value;
+  }
+  function dispatchInput(element, includeChange) {
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+    if (includeChange) element.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  function targetFor(element, ref) {
+    return { ref, label: labelForElement(element) };
+  }
+  function clickElement(element) {
+    const clickable = element;
+    if (typeof clickable.click === "function") clickable.click();
+    else element.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  }
+  function createToolSurface(deps) {
+    let refs = /* @__PURE__ */ new Map();
+    function page() {
+      return { ...deps.pageInfo(), scroll: scrollPoint() };
+    }
+    function lookup(ref) {
+      return refs.get(ref) ?? null;
+    }
+    function stale() {
+      return fail("stale-ref", "That element reference is no longer available. Take a new snapshot.");
+    }
+    function isCandidate(element) {
+      if (element === deps.overlay.host || deps.overlay.host.contains(element)) return false;
+      if (element.matches('input[type="password"], input[type="file"], input[type="hidden"]')) return false;
+      let matches = false;
+      try {
+        matches = element.matches(CANDIDATE_SELECTOR);
+      } catch {
+        return false;
+      }
+      if (!matches) return false;
+      const rect = deps.toViewportRect(element.getBoundingClientRect());
+      return rect.width > 0 && rect.height > 0;
+    }
+    function collect(maxElements) {
+      const collected = [];
+      const stopAt = maxElements + 1;
+      const visit = (element) => {
+        if (collected.length >= stopAt) return true;
+        if (element === deps.overlay.host || deps.overlay.host.contains(element)) return false;
+        if (isElementHidden(element)) return false;
+        if (isCandidate(element)) {
+          collected.push(element);
+          if (collected.length >= stopAt) return true;
+        }
+        for (const child of Array.from(element.children)) {
+          if (visit(child)) return true;
+        }
+        if (element.shadowRoot !== null) {
+          for (const child of Array.from(element.shadowRoot.children)) {
+            if (visit(child)) return true;
+          }
+        }
+        return false;
+      };
+      const root = document.documentElement ?? document.body;
+      if (root !== null) visit(root);
+      const truncated = collected.length > maxElements;
+      return { elements: collected.slice(0, maxElements), truncated };
+    }
+    function snapshot(command) {
+      refs = /* @__PURE__ */ new Map();
+      const { elements: collected, truncated } = collect(command.maxElements);
+      const elements = collected.map((element, index) => {
+        const ref = `e${index + 1}`;
+        refs.set(ref, element);
+        return snapshotElementSummary(element, ref);
+      });
+      if (command.includeText) {
+        return {
+          ok: true,
+          action: "snapshot",
+          page: page(),
+          text: snapshotPageText(command.maxTextLength),
+          elements,
+          elementsTruncated: truncated
+        };
+      }
+      return { ok: true, action: "snapshot", page: page(), elements, elementsTruncated: truncated };
+    }
+    function annotateRef(command) {
+      const element = lookup(command.ref);
+      if (element === null) return stale();
+      const rect = deps.toViewportRect(element.getBoundingClientRect());
+      const captured = describeElement(element);
+      const selection = {
+        scope: "element",
+        rect,
+        documentRect: deps.toDocumentRect(rect),
+        page: deps.pageInfo(),
+        element: captured.element,
+        label: captured.label
+      };
+      return { ok: true, action: "annotate_ref", selection };
+    }
+    function annotateRegion(command) {
+      const selection = {
+        scope: "region",
+        rect: command.rect,
+        documentRect: deps.toDocumentRect(command.rect),
+        page: deps.pageInfo(),
+        region: describeRegion(command.rect),
+        label: `Region ${Math.round(command.rect.width)}x${Math.round(command.rect.height)}`
+      };
+      return { ok: true, action: "annotate_region", selection };
+    }
+    function prepareClick(command) {
+      const element = lookup(command.ref);
+      if (element === null) return stale();
+      if (isDisabled(element)) return fail("target-disabled", "That control is disabled.");
+      scrollIntoViewSafely(element);
+      const rect = deps.toViewportRect(element.getBoundingClientRect());
+      return {
+        ok: true,
+        action: "prepare_click",
+        target: targetFor(element, command.ref),
+        center: {
+          x: finiteOr(rect.x + rect.width / 2, 0),
+          y: finiteOr(rect.y + rect.height / 2, 0)
+        }
+      };
+    }
+    function clickFallback(command) {
+      const element = lookup(command.ref);
+      if (element === null) return stale();
+      if (isDisabled(element)) return fail("target-disabled", "That control is disabled.");
+      scrollIntoViewSafely(element);
+      const target = targetFor(element, command.ref);
+      clickElement(element);
+      return { ok: true, action: "click_fallback", target };
+    }
+    function prepareType(command) {
+      const element = lookup(command.ref);
+      if (element === null) return stale();
+      const code = typeError(element);
+      if (code !== null) return fail(code, code === "target-disabled" ? "That control is disabled." : "That element cannot receive typed text.");
+      scrollIntoViewSafely(element);
+      const target = targetFor(element, command.ref);
+      if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+        setNativeValue(element, "");
+        dispatchInput(element, false);
+        element.focus();
+      } else if (element instanceof HTMLElement) {
+        element.focus();
+        element.textContent = "";
+        dispatchInput(element, false);
+      }
+      return { ok: true, action: "prepare_type", target };
+    }
+    function typeFallback(command) {
+      const element = lookup(command.ref);
+      if (element === null) return stale();
+      const code = typeError(element);
+      if (code !== null) return fail(code, code === "target-disabled" ? "That control is disabled." : "That element cannot receive typed text.");
+      scrollIntoViewSafely(element);
+      const target = targetFor(element, command.ref);
+      if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+        element.focus();
+        setNativeValue(element, command.text);
+        dispatchInput(element, true);
+      } else if (element instanceof HTMLElement) {
+        element.focus();
+        element.textContent = command.text;
+        dispatchInput(element, true);
+      }
+      return { ok: true, action: "type_fallback", target, length: command.text.length };
+    }
+    function pressFallback(command) {
+      const active = document.activeElement;
+      const target = active instanceof HTMLElement ? active : document.body ?? document.documentElement;
+      if (target === null) return fail("invalid-target", "There is no element to receive the key.");
+      const keydown = new KeyboardEvent("keydown", { key: command.key, bubbles: true, cancelable: true });
+      const allowed = target.dispatchEvent(keydown);
+      if (allowed && command.key === "Enter") {
+        const form = target.closest("form") ?? (target instanceof HTMLInputElement ? target.form : null);
+        if (form !== null && typeof form.requestSubmit === "function") {
+          try {
+            form.requestSubmit();
+          } catch {
+          }
+        }
+      }
+      target.dispatchEvent(new KeyboardEvent("keyup", { key: command.key, bubbles: true, cancelable: true }));
+      return { ok: true, action: "press_fallback", key: command.key };
+    }
+    function scroll(command) {
+      if (command.ref !== void 0) {
+        const element = lookup(command.ref);
+        if (element === null) return stale();
+        scrollIntoViewSafely(element);
+        return { ok: true, action: "scroll", scroll: scrollPoint(), target: targetFor(element, command.ref) };
+      }
+      const amount = command.amount ?? 600;
+      const direction = command.direction;
+      if (direction === void 0) return fail("invalid-command", "A scroll direction or element reference is required.");
+      const dx = direction === "left" ? -amount : direction === "right" ? amount : 0;
+      const dy = direction === "up" ? -amount : direction === "down" ? amount : 0;
+      window.scrollBy(dx, dy);
+      return { ok: true, action: "scroll", scroll: scrollPoint() };
+    }
+    function run(command) {
+      try {
+        switch (command.action) {
+          case "snapshot":
+            return snapshot(command);
+          case "annotate_ref":
+            return annotateRef(command);
+          case "annotate_region":
+            return annotateRegion(command);
+          case "prepare_click":
+            return prepareClick(command);
+          case "click_fallback":
+            return clickFallback(command);
+          case "prepare_type":
+            return prepareType(command);
+          case "type_fallback":
+            return typeFallback(command);
+          case "press_fallback":
+            return pressFallback(command);
+          case "scroll":
+            return scroll(command);
+        }
+      } catch {
+      }
+      return fail("internal-error", "The page action could not be completed.");
+    }
+    return {
+      run,
+      clearRefs: () => {
+        refs = /* @__PURE__ */ new Map();
+      }
+    };
+  }
+
+  // src/page-agent/pick.ts
+  function finiteOr2(value, fallback) {
     return Number.isFinite(value) ? value : fallback;
   }
   function clamp(value, min, max) {
@@ -904,16 +1388,16 @@
   }
   function toViewportRect(rect) {
     return {
-      x: finiteOr(rect.x, 0),
-      y: finiteOr(rect.y, 0),
-      width: Math.max(0, finiteOr(rect.width, 0)),
-      height: Math.max(0, finiteOr(rect.height, 0))
+      x: finiteOr2(rect.x, 0),
+      y: finiteOr2(rect.y, 0),
+      width: Math.max(0, finiteOr2(rect.width, 0)),
+      height: Math.max(0, finiteOr2(rect.height, 0))
     };
   }
   function toDocumentRect(rect) {
     return {
-      x: rect.x + finiteOr(window.scrollX, 0),
-      y: rect.y + finiteOr(window.scrollY, 0),
+      x: rect.x + finiteOr2(window.scrollX, 0),
+      y: rect.y + finiteOr2(window.scrollY, 0),
       width: rect.width,
       height: rect.height
     };
@@ -923,9 +1407,9 @@
       url: window.location.href,
       title: redactSecrets(document.title).slice(0, LIMITS.maxPageTitleLength),
       viewport: {
-        width: Math.max(1, finiteOr(window.innerWidth, 1)),
-        height: Math.max(1, finiteOr(window.innerHeight, 1)),
-        dpr: Math.max(0.1, finiteOr(window.devicePixelRatio, 1))
+        width: Math.max(1, finiteOr2(window.innerWidth, 1)),
+        height: Math.max(1, finiteOr2(window.innerHeight, 1)),
+        dpr: Math.max(0.1, finiteOr2(window.devicePixelRatio, 1))
       }
     };
   }
@@ -995,6 +1479,7 @@
     }
     for (const host of Array.from(document.querySelectorAll("[data-dsh-browser-annotator]"))) host.remove();
     const overlay = new Overlay(document);
+    const toolSurface = createToolSurface({ overlay, pageInfo, toViewportRect, toDocumentRect });
     const queue = [];
     const disposers = [];
     let armed = false;
@@ -1017,8 +1502,8 @@
     }
     function pointerPoint(event) {
       return {
-        x: clamp(finiteOr(event.clientX, 0), 0, Math.max(0, window.innerWidth)),
-        y: clamp(finiteOr(event.clientY, 0), 0, Math.max(0, window.innerHeight))
+        x: clamp(finiteOr2(event.clientX, 0), 0, Math.max(0, window.innerWidth)),
+        y: clamp(finiteOr2(event.clientY, 0), 0, Math.max(0, window.innerHeight))
       };
     }
     function resetHoverCache() {
@@ -1279,18 +1764,44 @@
       for (const dispose of disposers.splice(0)) dispose();
       pauseForCapture();
       cancelHoverFrame();
+      toolSurface.clearRefs();
       overlay.dispose();
       queue.length = 0;
       if (globalScope[AGENT_GLOBAL] === api) delete globalScope[AGENT_GLOBAL];
     }
     const api = {
-      version: PROTOCOL_VERSION,
+      version: AGENT_API_VERSION,
       arm,
       disarm,
       isArmed: () => armed,
       setMarks,
       clearMarks,
       drain,
+      run: (commandJson) => {
+        if (typeof commandJson !== "string" || commandJson.length > LIMITS.maxAgentRunLength) {
+          return JSON.stringify({
+            ok: false,
+            error: { code: "invalid-command", message: "The browser command is invalid." }
+          });
+        }
+        let parsed;
+        try {
+          parsed = JSON.parse(commandJson);
+        } catch {
+          return JSON.stringify({
+            ok: false,
+            error: { code: "invalid-command", message: "The browser command is invalid." }
+          });
+        }
+        const command = parseAgentRunCommand(parsed);
+        if (command === null) {
+          return JSON.stringify({
+            ok: false,
+            error: { code: "invalid-command", message: "The browser command is invalid." }
+          });
+        }
+        return JSON.stringify(toolSurface.run(command));
+      },
       dispose: cleanup
     };
     globalScope[AGENT_GLOBAL] = api;

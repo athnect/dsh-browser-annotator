@@ -6,6 +6,7 @@ import {
   type RegionMetadata,
   type StyleProperty,
 } from '../shared/contract'
+import type { SnapshotElement } from '../shared/tools'
 import {
   accessibleName,
   candidateLocators,
@@ -206,6 +207,45 @@ function labelFor(element: Element, name: string): string {
 
 export function labelForElement(element: Element): string {
   return redactSecrets(labelFor(element, accessibleName(element)))
+}
+
+function snapshotRect(element: Element): Rect {
+  const rect = element.getBoundingClientRect()
+  return {
+    x: Number.isFinite(rect.x) ? rect.x : 0,
+    y: Number.isFinite(rect.y) ? rect.y : 0,
+    width: Math.max(0, Number.isFinite(rect.width) ? rect.width : 0),
+    height: Math.max(0, Number.isFinite(rect.height) ? rect.height : 0),
+  }
+}
+
+function elementDisabled(element: Element): boolean {
+  const control = element as Element & { disabled?: unknown }
+  return control.disabled === true || (element.getAttribute('aria-disabled') ?? '').toLowerCase() === 'true'
+}
+
+export function snapshotElementSummary(element: Element, ref: string): SnapshotElement {
+  const tag = element.tagName.toLowerCase()
+  const role = computedRole(element)
+  const name = redactSecrets(accessibleName(element)).slice(0, LIMITS.maxSnapshotLabelLength)
+  const text = redactSecrets(visibleText(element, LIMITS.maxSnapshotLabelLength)).slice(0, LIMITS.maxSnapshotLabelLength)
+  const summary: SnapshotElement = {
+    ref,
+    tag,
+    rect: snapshotRect(element),
+    disabled: elementDisabled(element),
+  }
+  if (role !== null && role !== '') summary.role = role
+  if (name !== '') summary.name = name
+  if (text !== '') summary.text = text
+  return summary
+}
+
+export function snapshotPageText(maxLength: number): string {
+  if (maxLength <= 0) return ''
+  const container = document.body ?? document.documentElement
+  if (container === null) return ''
+  return visibleText(container, maxLength)
 }
 
 export function describeElement(element: Element): { element: ElementMetadata; label: string } {

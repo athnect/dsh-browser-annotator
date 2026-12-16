@@ -14,6 +14,8 @@ import {
 import { Overlay } from './overlay'
 import { describeElement, describeRegion, labelForElement } from './snapshot'
 import { redactSecrets } from '../shared/redact'
+import { parseAgentRunCommand } from '../shared/tools'
+import { createToolSurface } from './tools'
 
 interface Point {
   x: number
@@ -147,6 +149,7 @@ export function installAgent(): InternalAgentApi {
   for (const host of Array.from(document.querySelectorAll('[data-dsh-browser-annotator]'))) host.remove()
 
   const overlay = new Overlay(document)
+  const toolSurface = createToolSurface({ overlay, pageInfo, toViewportRect, toDocumentRect })
   const queue: PageEvent[] = []
   const disposers: Array<() => void> = []
   let armed = false
@@ -472,6 +475,7 @@ export function installAgent(): InternalAgentApi {
     for (const dispose of disposers.splice(0)) dispose()
     pauseForCapture()
     cancelHoverFrame()
+    toolSurface.clearRefs()
     overlay.dispose()
     queue.length = 0
     if (globalScope[AGENT_GLOBAL] === api) delete globalScope[AGENT_GLOBAL]
@@ -485,11 +489,31 @@ export function installAgent(): InternalAgentApi {
     setMarks,
     clearMarks,
     drain,
-    run: () =>
-      JSON.stringify({
-        ok: false,
-        error: { code: 'invalid-command', message: 'Agent commands are not available yet.' },
-      }),
+    run: (commandJson: string): string => {
+      if (typeof commandJson !== 'string' || commandJson.length > LIMITS.maxAgentRunLength) {
+        return JSON.stringify({
+          ok: false,
+          error: { code: 'invalid-command', message: 'The browser command is invalid.' },
+        })
+      }
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(commandJson)
+      } catch {
+        return JSON.stringify({
+          ok: false,
+          error: { code: 'invalid-command', message: 'The browser command is invalid.' },
+        })
+      }
+      const command = parseAgentRunCommand(parsed)
+      if (command === null) {
+        return JSON.stringify({
+          ok: false,
+          error: { code: 'invalid-command', message: 'The browser command is invalid.' },
+        })
+      }
+      return JSON.stringify(toolSurface.run(command))
+    },
     dispose: cleanup,
   }
   globalScope[AGENT_GLOBAL] = api

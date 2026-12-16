@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Tools fixture</title>
+    <style>
+      body {
+        margin: 20px;
+        min-height: 2400px;
+        font-family: sans-serif;
+      }
+      #bottom {
+        margin-top: 2000px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Tools fixture</h1>
+    <p id="region-text">Region words are here.</p>
+    <nav><a id="link" href="#details">More details</a></nav>
+    <main>
+      <label for="title">Title</label>
+      <input id="title" value="Old" />
+      <label for="notes">Notes</label>
+      <textarea id="notes">Draft</textarea>
+      <div id="editor" role="textbox" aria-label="Editor" contenteditable="true">Old editor</div>
+      <button id="save" type="button" data-testid="save">Save</button>
+      <button id="disabled" type="button" disabled>Disabled</button>
+      <label for="readonly">Readonly</label>
+      <input id="readonly" readonly value="Fixed" />
+      <label for="secret">Secret</label>
+      <input id="secret" type="password" value="hunter2" />
+      <label for="upload">Upload</label>
+      <input id="upload" type="file" />
+      <input id="csrf" type="hidden" value="token" />
+      <div id="hidden-wrap" hidden>
+        <button id="hidden-button" type="button">Hidden</button>
+      </div>
+      <form id="form">
+        <label for="form-input">Name</label>
+        <input id="form-input" name="name" />
+        <button id="form-submit" type="submit">Submit</button>
+      </form>
+      <div id="shadow-host"></div>
+      <iframe title="Frame" srcdoc="<p>Framed text</p>"></iframe>
+      <div id="details">Details</div>
+      <button id="bottom" type="button" data-testid="bottom">Bottom action</button>
+    </main>
+    <script>
+      window.__toolClicks = 0
+      window.__toolSubmits = 0
+      window.__titleInputs = 0
+      window.__titleChanges = 0
+      window.__editorInputs = 0
+
+      document.getElementById('save').addEventListener('click', () => {
+        window.__toolClicks += 1
+      })
+      document.getElementById('title').addEventListener('input', () => {
+        window.__titleInputs += 1
+      })
+      document.getElementById('title').addEventListener('change', () => {
+        window.__titleChanges += 1
+      })
+      document.getElementById('editor').addEventListener('input', () => {
+        window.__editorInputs += 1
+      })
+      document.getElementById('form').addEventListener('submit', (event) => {
+        event.preventDefault()
+        window.__toolSubmits += 1
+      })
+
+      const shadowHost = document.getElementById('shadow-host')
+      const shadowRoot = shadowHost.attachShadow({ mode: 'open' })
+      const shadowButton = document.createElement('button')
+      shadowButton.id = 'shadow-button'
+      shadowButton.textContent = 'Shadow action'
+      shadowButton.addEventListener('click', () => {
+        window.__toolClicks += 1
+      })
+      shadowRoot.appendChild(shadowButton)
+    </script>
+  </body>
+</html>
