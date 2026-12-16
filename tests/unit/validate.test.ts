@@ -1,0 +1,112 @@
+import { describe, expect, it } from 'vitest'
+import { LIMITS } from '../../src/shared/contract'
+import { parseAgentDrain } from '../../src/shared/validate'
+
+const rect = { x: 10, y: 20, width: 100, height: 40 }
+
+function selection(overrides: Record<string, unknown> = {}) {
+  return {
+    scope: 'element',
+    rect,
+    documentRect: rect,
+    page: {
+      url: 'https://shop.example/checkout',
+      title: 'Checkout',
+      viewport: { width: 1280, height: 800, dpr: 2 },
+    },
+    element: {
+      tag: 'button',
+      locators: [{ kind: 'testid', value: 'place-order', unique: true }],
+      name: 'Place order',
+    },
+    label: 'button "Place order"',
+    ...overrides,
+  }
+}
+
+function pick(selectionOverrides: Record<string, unknown> = {}) {
+  return { v: 1, type: 'pick', selection: selection(selectionOverrides) }
+}
+
+describe('parseAgentDrain', () => {
+  it('accepts valid pick, ready, cancel, and error events', () => {
+    const events = [
+      { v: 1, type: 'ready' },
+      { v: 1, type: 'cancel' },
+      { v: 1, type: 'error', message: 'Could not inspect this page.' },
+      pick(),
+    ]
+    expect(parseAgentDrain(JSON.stringify(events))).toEqual({ events, dropped: 0 })
+  })
+
+  it('accepts a valid region event without element metadata', () => {
+    const event = {
+      v: 1,
+      type: 'pick',
+      selection: {
+        ...selection(),
+        scope: 'region',
+        element: undefined,
+        region: { text: 'Order summary' },
+        label: 'Region 100x40',
+      },
+    }
+    expect(parseAgentDrain(JSON.stringify([event]))).toEqual({ events: [event], dropped: 0 })
+  })
+
+  it('drops invalid JSON and non-array output', () => {
+    expect(parseAgentDrain('not json')).toEqual({ events: [], dropped: 1 })
+    expect(parseAgentDrain(JSON.stringify({ v: 1, type: 'cancel' }))).toEqual({ events: [], dropped: 1 })
+  })
+
+  it('drops wrong versions, unknown keys, and wrong event shapes', () => {
+    const wrongVersion = { ...pick(), v: 2 }
+    const unknownRoot = { ...pick(), extra: true }
+    const unknownSelection = pick({ extra: true })
+    const unknownType = { v: 1, type: 'selection', selection: selection() }
+    const result = parseAgentDrain(JSON.stringify([wrongVersion, unknownRoot, unknownSelection, unknownType]))
+    expect(result).toEqual({ events: [], dropped: 4 })
+  })
+
+  it('drops non-finite numbers, including numbers that overflow from JSON exponents', () => {
+    const raw = JSON.stringify([pick()]).replace('"x":10', '"x":1e999')
+    expect(parseAgentDrain(raw)).toEqual({ events: [], dropped: 1 })
+    const nan = pick({ rect: { ...rect, y: Number.NaN } })
+    expect(parseAgentDrain([nan])).toEqual({ events: [], dropped: 1 })
+  })
+
+  it('drops oversized strings', () => {
+    const oversizedLabel = pick({ label: 'x'.repeat(LIMITS.maxLabelLength + 1) })
+    const oversizedElementText = pick({
+      element: {
+        ...selection().element,
+        text: 'x'.repeat(LIMITS.maxTextLength + 1),
+      },
+    })
+    const oversizedUrl = pick({
+      page: {
+        ...selection().page,
+        url: `https://shop.example/${'x'.repeat(LIMITS.maxUrlLength)}`,
+      },
+    })
+    expect(parseAgentDrain(JSON.stringify([oversizedLabel, oversizedElementText, oversizedUrl]))).toEqual({
+      events: [],
+      dropped: 3,
+    })
+  })
+
+  it('requires the metadata that matches the selection scope', () => {
+    const elementWithoutElement = pick({ element: undefined })
+    const regionWithoutRegion = pick({ scope: 'region', element: undefined })
+    const elementWithRegion = pick({ region: { text: 'extra' } })
+    expect(
+      parseAgentDrain(JSON.stringify([elementWithoutElement, regionWithoutRegion, elementWithRegion])),
+    ).toEqual({ events: [], dropped: 3 })
+  })
+
+  it('keeps valid events and counts dropped neighbors', () => {
+    const valid = pick()
+    const invalid = { ...pick(), v: 2 }
+    expect(parseAgentDrain(JSON.stringify([invalid, valid]))).toEqual({ events: [valid], dropped: 1 })
+  })
+})
