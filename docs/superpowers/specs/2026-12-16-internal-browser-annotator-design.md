@@ -280,7 +280,7 @@ All tools operate on the calling agent's session and bring that session's Browse
 
 ### Tool error codes
 
-`session-unavailable`, `browser-not-open`, `browser-hidden`, `browser-unavailable`, `browser-busy`, `agent-unavailable`, `invalid-url`, `navigation-failed`, `navigation-timeout`, `invalid-target`, `stale-ref`, `target-not-editable`, `target-disabled`, `selection-limit`, `not-found`, `cancelled`, `timeout`, `bridge-error`, `internal-error`.
+`session-unavailable`, `browser-not-open`, `browser-hidden`, `browser-unavailable`, `browser-busy`, `agent-unavailable`, `invalid-url`, `navigation-failed`, `navigation-timeout`, `invalid-command`, `invalid-target`, `stale-ref`, `target-not-editable`, `target-disabled`, `selection-limit`, `not-found`, `cancelled`, `timeout`, `bridge-error`, `internal-error`.
 
 The exact messages are user- and model-readable and never contain page secrets or stack traces.
 
@@ -375,7 +375,7 @@ Keep the existing manual-pick API and add one versioned command surface:
   - `pressFallback(key)` → DOM key fallback.
   - `scroll({ direction, amount } | { ref })` → scroll offsets.
   - `clearRefs()` optional.
-- `run` input is validated strictly (known action, exact keys, bounded strings/numbers/rects/refs); invalid input returns `{ ok: false, error }` without throwing. Outputs are bounded and validated again by the client.
+- `run` input is validated strictly (known action, exact keys, bounded strings/numbers/rects/refs); invalid input returns `{ ok: false, error: { code: "invalid-command", message } }` without throwing. Outputs are bounded and validated again by the client.
 - Refs are opaque strings matching `^e[1-9][0-9]*$`, held in agent memory, replaced by each snapshot, and cleared on reinstall/navigation.
 - Manual pick emissions remain in the existing bounded drain queue; each event is still validated and sanitized by the client.
 - Navigation/installation disposes the previous agent and overlay, removing duplicate listeners and hosts.
