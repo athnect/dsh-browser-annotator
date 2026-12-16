@@ -3,7 +3,7 @@ import { LIMITS } from '../shared/contract'
 import { formatRecordingDuration } from '../shared/format'
 import type { Translate } from './dsh-types'
 
-export type FeedbackTool = 'pointer' | 'pen' | 'rect' | 'text'
+export type FeedbackTool = 'pointer' | 'pen' | 'rect' | 'text' | 'interact'
 
 export interface FeedbackStatus {
   text: string
@@ -183,11 +183,27 @@ function IconStop({ size }: IconProps): React.ReactElement {
   )
 }
 
+function IconInteract({ size }: IconProps): React.ReactElement {
+  return (
+    <Svg size={size}>
+      <circle cx="10" cy="10" r="5.8" stroke="currentColor" strokeWidth="1.5" />
+      <path
+        d="M8.1 7.3 13.3 9.8l-2.5.7-.7 2.5z"
+        fill="currentColor"
+        stroke="currentColor"
+        strokeWidth="0.9"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  )
+}
+
 const TOOLS: Array<{ id: FeedbackTool; label: string; icon: (props: IconProps) => React.ReactElement }> = [
   { id: 'pointer', label: 'feedback.pointer', icon: IconPointer },
   { id: 'pen', label: 'feedback.pen', icon: IconPen },
   { id: 'rect', label: 'feedback.rect', icon: IconRect },
   { id: 'text', label: 'feedback.text', icon: IconText },
+  { id: 'interact', label: 'feedback.interact', icon: IconInteract },
 ]
 
 export function FeedbackToggle({

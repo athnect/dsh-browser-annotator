@@ -17,6 +17,8 @@ const STOP_RECORDING = 'Stop recording'
 const SEND_FEEDBACK = 'Send feedback'
 const CLOSE_OVERLAY = 'Close annotations'
 const CLEAR_ANNOTATIONS = 'Clear annotations and attachments'
+const INTERACT = 'Interact with page'
+const DRAW = 'Draw'
 
 function toggleButton(): HTMLButtonElement {
   return screen.getByRole('button', {
@@ -76,6 +78,93 @@ afterEach(() => {
 })
 
 describe('Screenshot and screen recording options', () => {
+  it('switches between page interaction and annotation while a recording continues', async () => {
+    const harness = createBrowserHarness()
+    const session = fakeRecordingSession()
+    startScreenRecording.mockResolvedValue(session)
+    await startReadyTab(harness)
+    const view = harness.views[0]!
+    await openFeedback(harness)
+    expect(view.armed).toBe('element')
+
+    fireEvent.click(screen.getByRole('button', { name: RECORD }))
+    await waitFor(() => {
+      recordingIndicator()
+    })
+    expect(view.armed).toBeNull()
+    expect(screen.getByRole('button', { name: INTERACT }).getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector('[data-recording]')?.getAttribute('data-recording')).toBe('true')
+
+    fireEvent.click(screen.getByRole('button', { name: DRAW }))
+    await waitFor(() => {
+      expect(view.armed).toBe('pen')
+    })
+    expect(screen.getByRole('button', { name: DRAW }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: INTERACT }).getAttribute('aria-pressed')).toBe('false')
+    expect(recordingIndicator()).toBeTruthy()
+    expect(document.querySelector('[data-recording]')?.getAttribute('data-recording')).toBe('true')
+
+    fireEvent.click(screen.getByRole('button', { name: INTERACT }))
+    await waitFor(() => {
+      expect(view.armed).toBeNull()
+    })
+    expect(screen.getByRole('button', { name: INTERACT }).getAttribute('aria-pressed')).toBe('true')
+    expect(recordingIndicator()).toBeTruthy()
+    expect(document.querySelector('[data-recording]')?.getAttribute('data-recording')).toBe('true')
+
+    fireEvent.click(screen.getByRole('button', { name: STOP_RECORDING }))
+    await waitFor(() => {
+      expect(session.stop).toHaveBeenCalledTimes(1)
+      screen.getByText('Screen recording attached (0:04). Send when ready.')
+    })
+    expect(view.armed).toBeNull()
+    expect(screen.getByRole('button', { name: INTERACT }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('keeps recording through a full navigation and re-arms annotation on the new page', async () => {
+    const harness = createBrowserHarness()
+    const session = fakeRecordingSession()
+    startScreenRecording.mockResolvedValue(session)
+    await startReadyTab(harness)
+    const view = harness.views[0]!
+    await openFeedback(harness)
+    fireEvent.click(screen.getByRole('button', { name: RECORD }))
+    await waitFor(() => {
+      recordingIndicator()
+    })
+    expect(view.armed).toBeNull()
+
+    act(() => {
+      view.emitPageNavigation('https://shop.example/cart')
+    })
+    await waitFor(
+      () => {
+        if (document.querySelector('[data-browser-agent]')?.getAttribute('data-browser-agent') !== 'ready') {
+          throw new Error('waiting for navigation injection')
+        }
+      },
+      { timeout: 4000 },
+    )
+    expect(document.querySelector('[data-feedback-open]')?.getAttribute('data-feedback-open')).toBe('true')
+    expect(document.querySelector('[data-recording]')?.getAttribute('data-recording')).toBe('true')
+    expect(recordingIndicator()).toBeTruthy()
+    expect(view.armed).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: DRAW }))
+    await waitFor(() => {
+      expect(view.armed).toBe('pen')
+    })
+    expect(recordingIndicator()).toBeTruthy()
+    expect(session.cancel).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: STOP_RECORDING }))
+    await waitFor(() => {
+      expect(session.stop).toHaveBeenCalledTimes(1)
+      screen.getByText('Screen recording attached (0:04). Send when ready.')
+    })
+    expect(document.querySelector('[data-feedback-open]')?.getAttribute('data-feedback-open')).toBe('true')
+  })
+
   it('records the page viewport, attaches the clip, and sends it with its duration', async () => {
     const harness = createBrowserHarness()
     const session = fakeRecordingSession()

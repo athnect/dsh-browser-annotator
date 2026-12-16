@@ -106,6 +106,19 @@ test('picks an element, suppresses its click, stays armed, and cancels with Esca
   expect(await isArmed(page)).toBe(false)
 })
 
+test('lets native page clicks through after annotation is disarmed', async ({ page }) => {
+  await openFixture(page, 'picking.html')
+  await injectAgent(page)
+  expect(await arm(page, 'element')).toBe(true)
+  await page.evaluate(() => (window as unknown as WindowWithAgent).__DSH_BROWSER_ANNOTATOR__.disarm())
+  expect(await isArmed(page)).toBe(false)
+
+  const box = await page.locator('#order-button').boundingBox()
+  expect(box).not.toBeNull()
+  await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2)
+  expect(await page.evaluate(() => (window as unknown as WindowWithAgent).__orderClicks)).toBe(1)
+})
+
 test('discards stale queued picks when a new pick session arms', async ({ page }) => {
   await openFixture(page, 'picking.html')
   await injectAgent(page)

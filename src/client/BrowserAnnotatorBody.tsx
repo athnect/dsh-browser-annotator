@@ -675,6 +675,22 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       if (resetVisual) applyVisualCount(0)
     }
 
+    const clearPageForNavigation = (resetVisual = true, inPlace = false): void => {
+      if (!recordingRef.current) {
+        clearManualMode(resetVisual)
+        return
+      }
+      // A recording may span user actions and page navigations. Keep the
+      // overlay and recorder alive; only page-scoped annotations are dropped.
+      if (interactiveRef.current !== null) commandHandlerRef.current?.cancelPending('cancelled')
+      if (!inPlace) {
+        applyVisualCount(0)
+        screenshotClipRef.current = null
+        setScreenshotClip(null)
+      }
+      setStatus(null)
+    }
+
     const attemptAgent = (): Promise<boolean> => {
       if (attemptInFlight !== null) return attemptInFlight
       const attemptEpoch = epoch
@@ -772,11 +788,11 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
           const navigation = event as WebviewNavigationEvent
           if (navigation.isMainFrame === false) return
           if (navigation.isInPlace === true) {
-            clearManualMode(false)
+            clearPageForNavigation(false, true)
             return
           }
           navEpochRef.current += 1
-          clearManualMode()
+          clearPageForNavigation()
           resetAgent()
         })
         view.addEventListener('dom-ready', () => {
@@ -804,7 +820,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
           loadErrorRef.current = ''
           setLoadError('')
           setStatus(null)
-          clearManualMode()
+          clearPageForNavigation()
           syncNavigation(navigation.url)
           resetAgent()
         })
@@ -815,7 +831,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
           navEpochRef.current += 1
           loadingRef.current = false
           setLoading(false)
-          clearManualMode(false)
+          clearPageForNavigation(false, true)
           syncNavigation(navigation.url)
           if (!localAgentReady && !localAgentFailed) void injectAndFlush()
           else if (localAgentReady) pushMarks()
@@ -1415,7 +1431,8 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     feedbackToolRef.current = tool
     setFeedbackTool(tool)
     setStatus(null)
-    applyPageTool(tool === 'pointer' ? 'element' : tool)
+    if (tool === 'interact') applyPageTool(null)
+    else applyPageTool(tool === 'pointer' ? 'element' : tool)
   }
 
   const handlePromptChange = (value: string): void => {
@@ -1520,6 +1537,11 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       }
       recorderRef.current = session
       recordingStartedAtRef.current = Date.now()
+      // Recording is for showing real page interactions by default; switching
+      // to any annotation tool re-arms that tool without stopping the clip.
+      feedbackToolRef.current = 'interact'
+      setFeedbackTool('interact')
+      if (pageToolRef.current !== null) applyPageTool(null)
       recordingRef.current = true
       recordingClipRef.current = null
       setRecordingClip(null)
@@ -1659,7 +1681,9 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       setWorking(false)
       if (feedbackOpenRef.current && canAnnotateNow()) {
         const activeTool = feedbackToolRef.current
-        applyPageTool(activeTool === 'pointer' ? 'element' : activeTool)
+        if (activeTool !== 'interact') {
+          applyPageTool(activeTool === 'pointer' ? 'element' : activeTool)
+        }
       }
     }
   }

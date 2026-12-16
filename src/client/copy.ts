@@ -64,6 +64,7 @@ export const COPY = {
   'feedback.pen': 'Draw',
   'feedback.rect': 'Rectangle',
   'feedback.text': 'Text',
+  'feedback.interact': 'Interact with page',
   'feedback.trash': 'Clear annotations and attachments',
   'feedback.screenshot': 'Capture screenshot',
   'feedback.screenshotHint': 'Attach a screenshot without annotations',
