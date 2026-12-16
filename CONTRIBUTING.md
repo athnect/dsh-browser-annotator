@@ -29,7 +29,7 @@ npx playwright install-deps chromium
 
 ## Making a change
 
-- Write a failing test first for behavior changes, then make it pass. Unit tests use Vitest; page-agent tests use Playwright.
+- Write a failing test first for behavior changes, then make it pass. Unit tests use Vitest; React component tests use Vitest with jsdom and Testing Library; page-agent tests use Playwright.
 - Run `npm run check` before opening a pull request. It runs typecheck, repository guards, a fresh build, unit tests, and Playwright tests.
 - Run `npm run build` and commit the updated generated artifacts (`lib/index.js`, `lib/client.js`, `dist/page-agent.js`) with source changes. Do not hand-edit generated files.
 - Keep the page agent self-contained and framework-free. It must not import Node modules or make network requests.
@@ -40,6 +40,7 @@ npx playwright install-deps chromium
 ## Testing expectations
 
 - New URL, validation, formatting, selection-state, delivery, or guard behavior needs unit coverage.
+- New `AnnotatorTab` or selection-panel behavior needs component coverage in `tests/client/` using the fake DSH runtime and guest bridge.
 - New page-agent behavior needs Playwright coverage in Chromium, including failure paths where practical.
 - UI changes that depend on DSH Desktop should include a manual smoke test against a supported DSH Desktop version. Record the DSH Desktop version and operating system in `CHANGELOG.md`.
 - The test suite must leave no skipped tests or untracked generated files behind.

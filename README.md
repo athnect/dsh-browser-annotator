@@ -21,7 +21,7 @@ The plugin's own code makes no network requests. Any network activity comes from
 ## Requirements
 
 - DSH Desktop 0.3.x. The plugin requires the Desktop browser guest-lease bridge to report protocol version `1`.
-- Windows, Ubuntu, or macOS. Windows is the first manual validation target, followed by Ubuntu and macOS.
+- Windows, Ubuntu, or macOS. CI runs the automated suite on all three; Windows is the first manual smoke target, followed by Ubuntu and macOS.
 - The plugin is installed from GitHub. No npm package is published for version 1.
 
 When the Desktop browser bridge is not available, the plugin registers no UI.
@@ -57,7 +57,7 @@ The tab keeps its page, guest lease, and pending batch while it is hidden or the
 
 - **Local-only plugin code.** There is no plugin server, proxy, listener, custom Host route, subprocess, telemetry, update check, remote font, CDN asset, or runtime dependency.
 - **No extra network APIs.** The plugin does not call `fetch`, XHR, WebSocket, EventSource, beacons, or remote URLs. The page's own network activity happens inside DSH's browser guest.
-- **No hidden content reads.** The plugin does not read cookies, storage, headers, credentials, or form values. Password and form input values are excluded from the DOM excerpt and context.
+- **No hidden content reads.** The plugin does not read cookies, storage, headers, credentials, or form values. Hidden, `aria-hidden`, `inert`, and CSS-hidden subtrees are skipped; password and form input values are excluded; secret-looking tokens and assignments are redacted from page text and excerpts.
 - **Untrusted page content.** Page details are labeled as untrusted evidence, and page-derived values are flattened so they cannot create new metadata fields. User comments are JSON-quoted as user text.
 - **Model-facing URLs are redacted.** Scheme, host, port, and path are kept. Query values become `redacted`; hash-route fragments are kept with the same query rule; other fragments are omitted.
 - **Opt-in screenshot.** A screenshot is captured only when you check **Include screenshot** and choose **Send now**, and it is uploaded through DSH's existing attachment upload for that session.
@@ -84,7 +84,7 @@ If a batch is too long, the formatter first drops computed styles, then DOM exce
 - No live CSS editor, drawing tool, accessibility audit, bug recorder, or source-code edit flow.
 - No cross-page screenshot. The optional screenshot is always the viewport of the current page.
 - No source-map or framework-component hints in version 1.
-- The plugin depends on an undocumented DSH Desktop capability, the guest-lease browser bridge used by the built-in Browser. It gates on protocol version `1` and is smoke-tested against the DSH Desktop versions recorded in the changelog.
+- The plugin depends on an undocumented DSH Desktop capability, the guest-lease browser bridge used by the built-in Browser. It gates on protocol version `1` and is verified against DSH Desktop 0.3.0-rc.2; see the changelog for the release verification record.
 
 ## Development
 
@@ -110,7 +110,7 @@ Useful commands:
 | `npm run typecheck` | Run TypeScript with strict checking. |
 | `npm run check:guards` | Scan runtime code, the package manifest, and the public tree. |
 | `npm test` | Build, run unit tests, then run browser tests. |
-| `npm run check` | Typecheck, guards, build, unit tests, and browser tests. |
+| `npm run check` | Typecheck, guards, build, unit/component tests, browser tests, and a build-drift check. |
 
 The build produces `lib/index.js`, `lib/client.js`, and `dist/page-agent.js`. Those artifacts are committed so installation from GitHub does not need a build step or install script.
 
@@ -120,9 +120,9 @@ The approved design is in [docs/superpowers/specs/2026-12-16-dsh-browser-annotat
 
 ## Testing and CI
 
-Unit tests cover URL policy, page-event validation, context formatting and reduction, the selection batch, lease lifecycle, delivery, package metadata, and repository guards. Playwright tests drive the page agent in Chromium for picking, overlay behavior, click suppression, strict page CSP, shadow roots, form-data exclusion, locator candidates, region text, and marks.
+Unit tests cover URL policy, page-event validation, context formatting and reduction, the selection batch, lease lifecycle, delivery, package metadata, and repository guards. React component tests drive `AnnotatorTab` with a fake DSH runtime and guest bridge, covering injection failure and retry, lease disposal, marks sync, selection panel state, quote and send paths, screenshots, popups, and hidden-tab persistence. Playwright tests drive the page agent in Chromium for picking, overlay behavior, click suppression, strict page CSP, shadow roots, frame shielding, hidden-content exclusion, secret redaction, form-data exclusion, locator candidates, region text, and marks.
 
-CI runs `npm run check` on Windows, Ubuntu, and macOS. Manual DSH Desktop smoke tests are recorded in the changelog for each release.
+CI runs `npm run check` on Windows, Ubuntu, and macOS, including a build-drift check that fails when committed `lib/` or `dist/` artifacts do not match a fresh build. Manual DSH Desktop UI smoke results are recorded in the changelog when a release is signed off.
 
 ## Contributing and security
 

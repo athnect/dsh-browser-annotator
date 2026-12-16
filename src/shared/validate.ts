@@ -109,7 +109,7 @@ function parseElement(value: unknown): ElementMetadata | null {
   }
   const { tag, id, classes, role, name, text, domExcerpt, styles, locators, shadowPath } = value
   if (!isText(tag, LIMITS.maxTagLength, false)) return null
-  if (!Array.isArray(locators) || locators.length > LIMITS.maxLocators) return null
+  if (!Array.isArray(locators) || locators.length === 0 || locators.length > LIMITS.maxLocators) return null
   const parsedLocators: LocatorCandidate[] = []
   for (const locator of locators) {
     const parsed = parseLocator(locator)
@@ -230,20 +230,21 @@ function parsePageEvent(value: unknown): PageEvent | null {
 }
 
 export function parseAgentDrain(raw: unknown): { events: PageEvent[]; dropped: number } {
-  let parsed: unknown = raw
-  if (typeof raw === 'string') {
-    try {
-      parsed = JSON.parse(raw)
-    } catch {
-      return { events: [], dropped: 1 }
-    }
+  if (typeof raw !== 'string') return { events: [], dropped: 1 }
+  if (raw.length > LIMITS.maxDrainLength) return { events: [], dropped: 1 }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return { events: [], dropped: 1 }
   }
   if (!Array.isArray(parsed)) return { events: [], dropped: 1 }
 
   const events: PageEvent[] = []
-  let dropped = 0
-  for (const entry of parsed) {
-    const event = parsePageEvent(entry)
+  const limit = Math.min(parsed.length, LIMITS.maxQueuedEvents)
+  let dropped = parsed.length - limit
+  for (let index = 0; index < limit; index += 1) {
+    const event = parsePageEvent(parsed[index])
     if (event === null) dropped += 1
     else events.push(event)
   }

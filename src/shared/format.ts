@@ -94,6 +94,7 @@ function renderElement(
 
   if (element.shadowPath !== undefined && element.shadowPath.length > 0) {
     lines.push(`Shadow path: ${element.shadowPath.map((entry) => oneLine(entry)).join(' > ')}`)
+    lines.push('Shadow note: CSS locators apply within the innermost shadow root, not across shadow boundaries.')
   }
   return lines
 }

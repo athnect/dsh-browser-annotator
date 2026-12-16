@@ -10,8 +10,8 @@ export interface SelectionStatus {
 
 export interface SelectionPanelProps {
   batch: SelectionBatch
+  currentUrl: string
   screenshotIncluded: boolean
-  hasOtherPages?: boolean
   status?: SelectionStatus | null
   busy?: boolean
   t: Translate
@@ -25,6 +25,7 @@ export interface SelectionPanelProps {
 
 interface SelectionCardProps {
   item: PendingSelection
+  foreign: boolean
   busy: boolean
   t: Translate
   onComment(id: string, comment: string): void
@@ -43,7 +44,7 @@ function locatorHint(item: PendingSelection, t: Translate): string {
   return item.element?.tag ?? ''
 }
 
-function SelectionCard({ item, busy, t, onComment, onRemove }: SelectionCardProps): React.ReactElement {
+function SelectionCard({ item, foreign, busy, t, onComment, onRemove }: SelectionCardProps): React.ReactElement {
   const commentId = `dsh-browser-annotator-comment-${item.id}`
   const hint = locatorHint(item, t)
   const kind = item.scope === 'element' ? t('selections.element') : t('selections.region')
@@ -54,7 +55,10 @@ function SelectionCard({ item, busy, t, onComment, onRemove }: SelectionCardProp
           {item.order}
         </span>
         <div className="dsh-browser-annotator-card__heading">
-          <span className="dsh-browser-annotator-card__kind">{kind}</span>
+          <span className="dsh-browser-annotator-card__eyebrow">
+            <span className="dsh-browser-annotator-card__kind">{kind}</span>
+            {foreign ? <span className="dsh-browser-annotator-card__page">{t('selections.otherPage')}</span> : null}
+          </span>
           <span className="dsh-browser-annotator-card__label" title={item.label}>
             {item.label}
           </span>
@@ -93,8 +97,8 @@ function SelectionCard({ item, busy, t, onComment, onRemove }: SelectionCardProp
 
 export function SelectionPanel({
   batch,
+  currentUrl,
   screenshotIncluded,
-  hasOtherPages,
   status,
   busy: busyProp,
   t,
@@ -108,6 +112,7 @@ export function SelectionPanel({
   const busy = busyProp === true
   const count = batch.items.length
   const empty = count === 0
+  const hasOtherPages = batch.items.some((item) => item.page.url !== currentUrl)
   const countLabel = count === 1 ? t('selections.countOne') : t('selections.countMany', { count })
   const actionsDisabled = empty || busy
   const statusClass =
@@ -142,6 +147,7 @@ export function SelectionPanel({
             <SelectionCard
               key={item.id}
               item={item}
+              foreign={item.page.url !== currentUrl}
               busy={busy}
               t={t}
               onComment={onComment}
@@ -167,7 +173,7 @@ export function SelectionPanel({
             {t('send.screenshot')}
           </label>
           <span className="dsh-browser-annotator-footer-hint">
-            {screenshotIncluded && hasOtherPages === true
+            {screenshotIncluded && hasOtherPages
               ? `${t('send.pageOnly')} ${t('send.screenshotHint')}`
               : t('send.screenshotHint')}
           </span>

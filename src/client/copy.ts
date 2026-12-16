@@ -41,6 +41,7 @@ export const COPY = {
   'selections.clear': 'Clear all',
   'selections.element': 'Element',
   'selections.region': 'Region',
+  'selections.otherPage': 'Other page',
   'selections.regionSize': 'Region {width} x {height}',
   'send.screenshot': 'Include screenshot',
   'send.screenshotHint': 'One viewport screenshot of the current page.',

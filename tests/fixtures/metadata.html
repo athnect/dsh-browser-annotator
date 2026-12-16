@@ -12,6 +12,7 @@
       #region-box { width: 360px; padding: 12px; border: 1px solid #888; }
       #long-region { width: 900px; padding: 12px; border: 1px solid #888; font-size: 12px; }
       #preview-frame { width: 300px; height: 80px; border: 6px solid #888; }
+      #secret-card { width: 340px; padding: 12px; border: 1px solid #888; }
     </style>
   </head>
   <body>
@@ -43,7 +44,7 @@
     <section>
       <div id="open-host"></div>
       <div id="closed-host"></div>
-      <iframe id="preview-frame" title="Preview" srcdoc="<p>inner-frame-secret</p>"></iframe>
+      <iframe id="preview-frame" title="Preview" srcdoc="<a id='inner-link' href='#' style='display:block;width:100%;height:100%'>inner-frame-secret</a><script>window.__innerClicks=0;document.getElementById('inner-link').addEventListener('click',function(){window.__innerClicks+=1;})</script>"></iframe>
     </section>
     <section>
       <div id="region-box">
@@ -54,6 +55,17 @@
     </section>
     <section>
       <div id="long-region"></div>
+    </section>
+    <section>
+      <div id="secret-card" class="secret-card">
+        Visible account
+        <span hidden>hidden-token-1111</span>
+        <span aria-hidden="true">aria-hidden-token-2222</span>
+        <span style="display: none">display-none-token-3333</span>
+        <span style="visibility: hidden">visibility-hidden-token-4444</span>
+        <span>API key: sk-live-secret-123456</span>
+        <span title="secret sk-live-attribute-999999">Title attribute</span>
+      </div>
     </section>
     <script>
       window.__onclickRan = false;

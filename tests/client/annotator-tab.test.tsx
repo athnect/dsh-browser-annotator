@@ -1,0 +1,291 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import type { DesktopBrowserReservationLike } from '../../src/client/guest-lease'
+import {
+  createHarness,
+  FAILING_URL,
+  PAGE_TWO_URL,
+  selectViaUi,
+  startReadyTab,
+} from './harness'
+
+const NEXT_URL = 'https://shop.example/next'
+
+function pickButton(): HTMLButtonElement {
+  return screen.getByRole('button', { name: 'Pick element' }) as HTMLButtonElement
+}
+
+afterEach(() => {
+  cleanup()
+  delete (window as unknown as { dshDesktop?: unknown }).dshDesktop
+  vi.restoreAllMocks()
+})
+
+describe('AnnotatorTab runtime', () => {
+  it('acquires a plugin-scoped guest and configures the webview', async () => {
+    const harness = createHarness()
+    await startReadyTab(harness)
+    expect(harness.bridge.acquire).toHaveBeenCalledWith('dsh-browser-annotator:cwd:/mock/workspace')
+    const view = harness.views[0]!
+    expect(view.getAttribute('name')).toBe('lease-1')
+    expect(view.getAttribute('partition')).toBe('persist:annotator-test-1')
+    expect(view.hasAttribute('allowpopups')).toBe(true)
+  })
+
+  it('keeps the batch when the composer rejects the quote', async () => {
+    const harness = createHarness({ insertQuoteResult: false })
+    await startReadyTab(harness)
+    const card = await selectViaUi(harness)
+    const comment = within(card).getByLabelText('Comment')
+    fireEvent.change(comment, { target: { value: 'Make the button wider.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add to prompt' }))
+
+    await waitFor(() => {
+      screen.getByText('The composer did not accept the quote.')
+    })
+    expect(harness.inputActions.insertQuote).toHaveBeenCalledTimes(1)
+    const [context, summary] = harness.inputActions.insertQuote.mock.calls[0] as [
+      string,
+      { label: string; title: string; body: string },
+    ]
+    expect(context).toContain('Browser selection context (v1).')
+    expect(context).toContain('User comment: "Make the button wider."')
+    expect(summary).toMatchObject({ label: 'Page selection', title: 'Checkout', body: '1 item' })
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+  })
+
+  it('sends the batch and clears it only after the prompt succeeds', async () => {
+    const harness = createHarness()
+    await startReadyTab(harness)
+    await selectViaUi(harness)
+    fireEvent.click(screen.getByRole('button', { name: 'Send now' }))
+
+    await waitFor(() => {
+      expect(harness.sessionPrompt).toHaveBeenCalledTimes(1)
+    })
+    const [content, mode, signal] = harness.sessionPrompt.mock.calls[0] as [
+      Array<{ type: string; text?: string }>,
+      string,
+      AbortSignal | undefined,
+    ]
+    expect(mode).toBe('queue')
+    expect(content).toHaveLength(1)
+    expect(content[0]?.type).toBe('text')
+    expect(content[0]?.text).toContain('Browser selection context (v1).')
+    expect(signal).toBe(harness.tab.signal)
+    await waitFor(() => {
+      screen.getByText('Sent to the session.')
+      screen.getByText('Nothing selected yet. Pick an element or drag a region on the page.')
+    })
+  })
+
+  it('keeps the batch when screenshot capture fails', async () => {
+    const harness = createHarness()
+    await startReadyTab(harness)
+    await selectViaUi(harness)
+    harness.views[0]!.captureFails = true
+    fireEvent.click(screen.getByLabelText('Include screenshot'))
+    fireEvent.click(screen.getByRole('button', { name: 'Send now' }))
+
+    await waitFor(() => {
+      screen.getByText('The screenshot could not be captured.')
+    })
+    expect(harness.sessionPrompt).not.toHaveBeenCalled()
+    expect(harness.fileUpload.uploadImage).not.toHaveBeenCalled()
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+  })
+
+  it('uploads the current-page screenshot and sends it with the prompt', async () => {
+    const harness = createHarness()
+    await startReadyTab(harness)
+    await selectViaUi(harness)
+    fireEvent.click(screen.getByLabelText('Include screenshot'))
+    fireEvent.click(screen.getByRole('button', { name: 'Send now' }))
+
+    await waitFor(() => {
+      expect(harness.sessionPrompt).toHaveBeenCalledTimes(1)
+    })
+    expect(harness.fileUpload.uploadImage).toHaveBeenCalledTimes(1)
+    const [content] = harness.sessionPrompt.mock.calls[0] as [
+      Array<{ type: string; receiptId?: string; text?: string }>,
+    ]
+    expect(content[0]).toEqual({ type: 'file', receiptId: 'receipt-1' })
+    expect(content[1]?.type).toBe('text')
+    expect(content[1]?.text).toContain('Screenshot: attached for the current page')
+    await waitFor(() => {
+      screen.getByText('Sent to the session.')
+    })
+  })
+
+  it('does not resend marks when a comment changes', async () => {
+    const harness = createHarness()
+    await startReadyTab(harness)
+    const card = await selectViaUi(harness)
+    await waitFor(() => {
+      if (harness.views[0]!.setMarksCalls === 0) throw new Error('waiting for marks')
+    })
+    const before = harness.views[0]!.setMarksCalls
+    const comment = within(card).getByLabelText('Comment')
+    fireEvent.change(comment, { target: { value: 'A new comment' } })
+    await waitFor(() => {
+      expect((comment as HTMLTextAreaElement).value).toBe('A new comment')
+    })
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 50))
+    })
+    expect(harness.views[0]!.setMarksCalls).toBe(before)
+  })
+
+  it('disarms picking when the tab becomes hidden', async () => {
+    const harness = createHarness()
+    await startReadyTab(harness)
+    fireEvent.click(pickButton())
+    await waitFor(() => {
+      expect(harness.views[0]!.armed).toBe('element')
+    })
+    harness.tab.visible = false
+    harness.rerender()
+    await waitFor(() => {
+      expect(harness.views[0]!.armed).toBeNull()
+    })
+    expect(harness.views[0]!.disarmCalls).toBeGreaterThan(0)
+    expect(pickButton().getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('keeps the guest and batch when hidden and shown again', async () => {
+    const harness = createHarness()
+    await startReadyTab(harness)
+    await selectViaUi(harness)
+    const view = harness.views[0]!
+
+    harness.tab.visible = false
+    harness.rerender()
+    await waitFor(() => {
+      if (view.armed !== null) throw new Error('waiting for disarm')
+    })
+    expect(view.isConnected).toBe(true)
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+
+    harness.tab.visible = true
+    harness.rerender()
+    await waitFor(() => {
+      if (pickButton().disabled) throw new Error('waiting for the restored tab')
+    })
+    expect(harness.views).toHaveLength(1)
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+  })
+
+  it('opens a new Annotator tab for an approved popup request', async () => {
+    const harness = createHarness()
+    await startReadyTab(harness)
+    act(() => {
+      harness.bridge.openUrl('https://shop.example/popup')
+    })
+    await waitFor(() => {
+      expect(harness.openTab).toHaveBeenCalledTimes(1)
+    })
+    expect(harness.openTab).toHaveBeenCalledWith('browser-annotator', {
+      params: { url: 'https://shop.example/popup' },
+      revealIfOpened: false,
+    })
+  })
+
+  it('releases the lease exactly once when the tab closes', async () => {
+    const harness = createHarness()
+    const rendered = await startReadyTab(harness)
+    expect(harness.bridge.release).not.toHaveBeenCalled()
+    rendered.unmount()
+    await waitFor(() => {
+      expect(harness.bridge.release).toHaveBeenCalledTimes(1)
+    })
+    expect(harness.bridge.release).toHaveBeenCalledWith('lease-1')
+  })
+
+  it('releases a pending acquisition when the tab signal aborts', async () => {
+    const harness = createHarness()
+    let resolveAcquire: ((reservation: DesktopBrowserReservationLike) => void) | null = null
+    const pending = new Promise<DesktopBrowserReservationLike>((resolve) => {
+      resolveAcquire = resolve
+    })
+    harness.bridge.acquire.mockImplementation(() => pending)
+    const rendered = harness.render()
+    await waitFor(() => {
+      expect(harness.bridge.acquire).toHaveBeenCalledTimes(1)
+    })
+
+    act(() => {
+      harness.abortController.abort()
+    })
+    await act(async () => {
+      resolveAcquire!({ lease: 'lease-pending', partition: 'persist:pending' })
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(harness.bridge.release).toHaveBeenCalledWith('lease-pending')
+    })
+    expect(harness.bridge.release).toHaveBeenCalledTimes(1)
+    rendered.unmount()
+    expect(harness.bridge.release).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows a retry notice when injection fails and recovers on retry', async () => {
+    const harness = createHarness()
+    await startReadyTab(harness)
+    const view = harness.views[0]!
+    view.failInjection = true
+    act(() => {
+      view.emitPageNavigation(FAILING_URL)
+    })
+    const alert = await waitFor(() => screen.getByRole('alert'), { timeout: 4000 })
+    expect(within(alert).getByText('The page is not ready for selection yet.')).toBeTruthy()
+    expect(pickButton().disabled).toBe(true)
+
+    view.failInjection = false
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
+    await waitFor(
+      () => {
+        if (pickButton().disabled) throw new Error('waiting for retry injection')
+      },
+      { timeout: 4000 },
+    )
+  })
+
+  it('allows Go to navigate after injection failed', async () => {
+    const harness = createHarness()
+    await startReadyTab(harness)
+    const view = harness.views[0]!
+    view.failInjection = true
+    act(() => {
+      view.emitPageNavigation(FAILING_URL)
+    })
+    await waitFor(() => screen.getByRole('alert'), { timeout: 4000 })
+
+    fireEvent.change(screen.getByLabelText('Page URL'), { target: { value: NEXT_URL } })
+    fireEvent.click(screen.getByRole('button', { name: 'Go' }))
+    await waitFor(() => {
+      expect(view.loadURLs).toContain(NEXT_URL)
+    })
+  })
+
+  it('labels selections from another page', async () => {
+    const harness = createHarness()
+    await startReadyTab(harness)
+    await selectViaUi(harness)
+    expect(screen.queryByText('Other page')).toBeNull()
+
+    act(() => {
+      harness.views[0]!.emitPageNavigation(PAGE_TWO_URL)
+    })
+    await waitFor(
+      () => {
+        if (pickButton().disabled) throw new Error('waiting for navigation injection')
+      },
+      { timeout: 4000 },
+    )
+    await waitFor(() => {
+      screen.getByText('Other page')
+    })
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+  })
+})

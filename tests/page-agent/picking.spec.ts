@@ -207,3 +207,25 @@ test('works on a page with a strict content security policy', async ({ page }) =
     selection: { scope: 'element', page: { title: 'Annotator CSP Fixture' } },
   })
 })
+
+test('Escape cancels an in-progress region drag before disarming', async ({ page }) => {
+  await openFixture(page, 'picking.html')
+  await injectAgent(page)
+  expect(await arm(page, 'region')).toBe(true)
+  const box = await page.locator('#region-target').boundingBox()
+  expect(box).not.toBeNull()
+  const startX = box!.x + 20
+  const startY = box!.y + 20
+  await page.mouse.move(startX, startY)
+  await page.mouse.down()
+  await page.mouse.move(startX + 100, startY + 60, { steps: 3 })
+  await page.keyboard.press('Escape')
+  expect(await isArmed(page)).toBe(true)
+  expect(await drain(page)).toEqual([])
+  await page.mouse.up()
+  expect(await isArmed(page)).toBe(true)
+  expect(await drain(page)).toEqual([])
+  await page.keyboard.press('Escape')
+  expect(await drain(page)).toEqual([{ v: 1, type: 'cancel' }])
+  expect(await isArmed(page)).toBe(false)
+})

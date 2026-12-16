@@ -50,6 +50,10 @@ async function drain(page: Page): Promise<PageEvent[]> {
   return parsed.events
 }
 
+async function isArmed(page: Page): Promise<boolean> {
+  return page.evaluate(() => (window as unknown as WindowWithAgent).__DSH_BROWSER_ANNOTATOR__.isArmed())
+}
+
 async function pickAt(page: Page, x: number, y: number): Promise<RawSelection> {
   await page.mouse.move(x, y)
   await page.mouse.click(x, y)
@@ -221,15 +225,44 @@ test('descends open shadow roots and stops at closed shadow hosts', async ({ pag
   expect(JSON.stringify(closed)).not.toContain('Closed inner')
 })
 
-test('selects an iframe element without reading its contents', async ({ page }) => {
+test('selects an iframe from its content area without activating inner content', async ({ page }) => {
+  const frame = page.frames().find((candidate) => candidate !== page.mainFrame())
+  expect(frame).toBeDefined()
   const box = await locate(page, '#preview-frame')
-  const iframe = await pickAt(page, box.x + 3, box.y + box.height / 2)
+  const iframe = await pickBox(page, box, 'center')
   expect(iframe.element?.tag).toBe('iframe')
   expect(iframe.element?.id).toBe('preview-frame')
   expect(iframe.label).toBe('iframe "Preview"')
   expect(JSON.stringify(iframe)).not.toContain('inner-frame-secret')
   expect(iframe.element?.domExcerpt).not.toContain('srcdoc')
   expect(iframe.element?.domExcerpt).not.toContain('frames')
+  expect(
+    await frame!.evaluate(() => (window as unknown as { __innerClicks: number }).__innerClicks),
+  ).toBe(0)
+  expect(await isArmed(page)).toBe(true)
+  await page.keyboard.press('Escape')
+  expect(await drain(page)).toEqual([{ v: 1, type: 'cancel' }])
+  expect(await isArmed(page)).toBe(false)
+})
+
+test('drags a region across an iframe without activating inner content', async ({ page }) => {
+  const frame = page.frames().find((candidate) => candidate !== page.mainFrame())
+  expect(frame).toBeDefined()
+  const box = await locate(page, '#preview-frame')
+  await arm(page, 'region')
+  const startX = box.x + box.width / 2
+  const startY = box.y + box.height / 2
+  await page.mouse.move(startX, startY)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width + 40, startY + 20, { steps: 5 })
+  await page.mouse.up()
+
+  const events = await drain(page)
+  expect(events).toHaveLength(1)
+  expect(events[0]).toMatchObject({ v: 1, type: 'pick', selection: { scope: 'region' } })
+  expect(
+    await frame!.evaluate(() => (window as unknown as { __innerClicks: number }).__innerClicks),
+  ).toBe(0)
 })
 
 test('collects intersecting region text in document order and excludes outside text', async ({ page }) => {
@@ -249,4 +282,75 @@ test('caps collected region text at the shared limit', async ({ page }) => {
   expect(text.length).toBeGreaterThan(0)
   expect(text.length).toBeLessThanOrEqual(LIMITS.maxRegionTextLength)
   expect(text).toContain('longword-0')
+})
+
+test('keeps a bounded CSS locator for deeply nested duplicate elements', async ({ page }) => {
+  await page.evaluate(() => {
+    let parent: Element = document.body
+    for (let depth = 0; depth < 8; depth += 1) {
+      const wrapper = document.createElement('div')
+      wrapper.className = `deep-wrapper-${'w'.repeat(60)}-${String.fromCharCode(97 + depth)}`
+      parent.appendChild(wrapper)
+      parent = wrapper
+    }
+    for (let index = 0; index < 2; index += 1) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = `deep-action-${'d'.repeat(60)}`
+      button.textContent = 'Deep action'
+      parent.appendChild(button)
+    }
+  })
+  const button = page.getByRole('button', { name: 'Deep action', exact: true }).first()
+  await button.scrollIntoViewIfNeeded()
+  const box = await button.boundingBox()
+  expect(box).not.toBeNull()
+  const selection = await pickBox(page, box!)
+
+  expect(selection.element?.tag).toBe('button')
+  const css = selection.element?.locators.find((candidate) => candidate.kind === 'css')
+  expect(css).toBeDefined()
+  expect(css!.value.length).toBeLessThanOrEqual(LIMITS.maxLocatorValueLength)
+  expect(selection.element?.locators.every((candidate) => candidate.value.length <= LIMITS.maxLocatorValueLength)).toBe(
+    true,
+  )
+})
+
+test('omits hidden subtrees and redacts secret-looking values from the excerpt', async ({ page }) => {
+  const selection = await pickSelector(page, '#secret-card', 'padding')
+  const serialized = JSON.stringify(selection)
+  expect(serialized).not.toContain('hidden-token-1111')
+  expect(serialized).not.toContain('aria-hidden-token-2222')
+  expect(serialized).not.toContain('display-none-token-3333')
+  expect(serialized).not.toContain('visibility-hidden-token-4444')
+  expect(serialized).not.toContain('sk-live-secret-123456')
+  expect(serialized).not.toContain('sk-live-attribute-999999')
+  expect(selection.element?.domExcerpt).not.toContain('aria-hidden')
+  expect(selection.element?.domExcerpt).not.toContain('hidden')
+  expect(selection.element?.domExcerpt).toContain('Visible account')
+  expect(selection.element?.domExcerpt).toContain('Title attribute')
+  expect(selection.element?.domExcerpt).toContain('[redacted]')
+})
+
+test('updates hover with the cheap label path instead of full metadata extraction', async ({ page }) => {
+  await page.evaluate(() => {
+    const original = window.getComputedStyle.bind(window)
+    let count = 0
+    ;(window as unknown as { __computedStyleCount: () => number }).__computedStyleCount = () => count
+    window.getComputedStyle = ((...args: Parameters<typeof original>) => {
+      count += 1
+      return original(...args)
+    }) as typeof window.getComputedStyle
+  })
+  const box = await locate(page, '#save-changes')
+  const centerX = box.x + box.width / 2
+  const centerY = box.y + box.height / 2
+  await page.mouse.move(centerX, centerY)
+  await page.mouse.move(centerX + 1, centerY)
+  await page.waitForTimeout(100)
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { __computedStyleCount: () => number }).__computedStyleCount(),
+    ),
+  ).toBe(0)
 })

@@ -30,6 +30,7 @@ type GuestState = 'acquiring' | 'ready' | 'failed' | 'unsupported'
 
 interface WebviewNavigationEvent extends Event {
   url?: string
+  isMainFrame?: boolean
 }
 
 interface WebviewTitleEvent extends Event {
@@ -115,6 +116,7 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
   const [canGoBack, setCanGoBack] = React.useState(false)
   const [canGoForward, setCanGoForward] = React.useState(false)
   const [agentReady, setAgentReady] = React.useState(false)
+  const [agentFailed, setAgentFailed] = React.useState(false)
   const [mode, setMode] = React.useState<PickMode | null>(null)
   const [retryToken, setRetryToken] = React.useState(0)
   const [batch, setBatch] = React.useState<SelectionBatch>(() => emptyBatch())
@@ -124,6 +126,7 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
 
   const hostRef = React.useRef<HTMLDivElement | null>(null)
   const webviewRef = React.useRef<WebviewElement | null>(null)
+  const retryInjectionRef = React.useRef<(() => void) | null>(null)
   const pendingUrlRef = React.useRef(initialCheck?.ok ? initialCheck.url : '')
   const agentReadyRef = React.useRef(false)
   const modeRef = React.useRef<PickMode | null>(null)
@@ -191,11 +194,15 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
       setGuest('acquiring')
       return undefined
     }
+    if (tab.signal?.aborted === true) return undefined
 
     let cancelled = false
     let view: WebviewElement | null = null
     let localAgentReady = false
     let session: GuestLeaseSession | null = null
+    let ensureEpoch = 0
+    let ensureInFlight: Promise<boolean> | null = null
+    let abortListener: (() => void) | null = null
 
     setGuest('acquiring')
     setGuestError('')
@@ -207,11 +214,48 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
     setCanGoForward(false)
     setAgentReady(false)
     agentReadyRef.current = false
+    setAgentFailed(false)
+
+    const teardown = (): void => {
+      if (cancelled) return
+      cancelled = true
+      if (session !== null) void session.dispose()
+      if (view !== null) {
+        try {
+          view.remove()
+        } catch {
+          // The webview is already detached.
+        }
+      }
+      view = null
+      webviewRef.current = null
+      agentReadyRef.current = false
+      retryInjectionRef.current = null
+    }
+
+    if (tab.signal !== undefined) {
+      abortListener = (): void => {
+        const wasActive = !cancelled
+        teardown()
+        if (wasActive && mountedRef.current) {
+          modeRef.current = null
+          setMode(null)
+          setAgentReady(false)
+          setAgentFailed(false)
+          setGuest('failed')
+          setGuestError(tRef.current('browser.guestFailed'))
+        }
+      }
+      tab.signal.addEventListener('abort', abortListener, { once: true })
+    }
 
     const updateAgentReady = (value: boolean): void => {
       localAgentReady = value
       agentReadyRef.current = value
-      if (!cancelled) setAgentReady(value)
+      if (!cancelled) {
+        setAgentReady(value)
+        if (value) setAgentFailed(false)
+      }
     }
 
     const onOpen = (rawUrl: string): void => {
@@ -229,35 +273,63 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
 
     session = new GuestLeaseSession(bridge, storageAccount, onOpen)
 
-    const ensureAgent = async (): Promise<boolean> => {
-      if (view === null || cancelled) return false
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        if (cancelled || view === null) return false
-        try {
-          const version = await view.executeJavaScript(AGENT_PROBE, false)
-          if (version === PROTOCOL_VERSION) {
-            updateAgentReady(true)
-            return true
+    const resetAgentAttempts = (): void => {
+      ensureEpoch += 1
+      ensureInFlight = null
+    }
+
+    const ensureAgent = (): Promise<boolean> => {
+      if (ensureInFlight !== null) return ensureInFlight
+      const epoch = ensureEpoch
+      const promise = (async (): Promise<boolean> => {
+        if (view === null || cancelled) return false
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          if (cancelled || view === null || epoch !== ensureEpoch) return false
+          try {
+            const version = await view.executeJavaScript(AGENT_PROBE, false)
+            if (version === PROTOCOL_VERSION) {
+              if (epoch === ensureEpoch) {
+                updateAgentReady(true)
+                return true
+              }
+              return false
+            }
+          } catch {
+            // The document may still be loading.
           }
-        } catch {
-          // The document may still be loading.
-        }
-        if (cancelled || view === null) return false
-        try {
-          const version = await view.executeJavaScript(AGENT_INJECT, false)
-          if (version === PROTOCOL_VERSION) {
-            updateAgentReady(true)
-            return true
+          if (cancelled || view === null || epoch !== ensureEpoch) return false
+          try {
+            const version = await view.executeJavaScript(AGENT_INJECT, false)
+            if (version === PROTOCOL_VERSION) {
+              if (epoch === ensureEpoch) {
+                updateAgentReady(true)
+                return true
+              }
+              return false
+            }
+          } catch {
+            // Injection can race a navigation; dom-ready tries again.
           }
-        } catch {
-          // Injection can race a navigation; dom-ready tries again.
+          if (attempt < AGENT_RETRY_DELAYS_MS.length) {
+            await delay(AGENT_RETRY_DELAYS_MS[attempt] ?? 240)
+          }
         }
-        if (attempt < AGENT_RETRY_DELAYS_MS.length) {
-          await delay(AGENT_RETRY_DELAYS_MS[attempt] ?? 240)
+        if (epoch === ensureEpoch) {
+          updateAgentReady(false)
+          if (!cancelled) setAgentFailed(true)
         }
-      }
-      updateAgentReady(false)
-      return false
+        return false
+      })()
+      ensureInFlight = promise
+      void promise.then(
+        () => {
+          if (ensureInFlight === promise) ensureInFlight = null
+        },
+        () => {
+          if (ensureInFlight === promise) ensureInFlight = null
+        },
+      )
+      return promise
     }
 
     const syncNavigation = (urlHint?: string): void => {
@@ -303,6 +375,14 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
       pushMarks()
     }
 
+    const retryInjection = (): void => {
+      if (cancelled || view === null) return
+      resetAgentAttempts()
+      setAgentFailed(false)
+      void injectAndFlush()
+    }
+    retryInjectionRef.current = retryInjection
+
     session
       .start()
       .then((reservation) => {
@@ -317,8 +397,8 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
 
         view.addEventListener('dom-ready', () => {
           if (cancelled) return
-          void injectAndFlush()
           syncNavigation()
+          void injectAndFlush()
         })
         view.addEventListener('did-start-loading', () => {
           if (cancelled) return
@@ -328,7 +408,9 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
             modeRef.current = null
             setMode(null)
           }
+          resetAgentAttempts()
           updateAgentReady(false)
+          setAgentFailed(false)
         })
         view.addEventListener('did-stop-loading', () => {
           if (cancelled) return
@@ -339,23 +421,28 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
           if (cancelled) return
           setLoadError('')
           syncNavigation((event as WebviewNavigationEvent).url)
+          resetAgentAttempts()
           updateAgentReady(false)
-          void ensureAgent().then((ok) => {
-            if (!ok || cancelled) return
-            pushMarks()
-            if (pendingUrlRef.current !== '') void flushPending()
-          })
+          setAgentFailed(false)
+          void injectAndFlush()
         })
         view.addEventListener('did-navigate-in-page', (event) => {
           if (cancelled) return
-          syncNavigation((event as WebviewNavigationEvent).url)
+          const navigation = event as WebviewNavigationEvent
+          if (navigation.isMainFrame === false) return
+          syncNavigation(navigation.url)
+          if (modeRef.current !== null) {
+            modeRef.current = null
+            setMode(null)
+            if (localAgentReady && view !== null) void runAgentCommand(view, AGENT_DISARM)
+          }
           if (localAgentReady) pushMarks()
           else void injectAndFlush()
         })
         view.addEventListener('page-title-updated', (event) => {
           if (cancelled) return
           const title = (event as WebviewTitleEvent).title
-          setPageTitle(typeof title === 'string' ? title : '')
+          setPageTitle(typeof title === 'string' && title !== '' ? title : view?.getTitle() ?? '')
         })
         view.addEventListener('did-fail-load', (event) => {
           if (cancelled) return
@@ -383,22 +470,15 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
         if (cancelled) return
         setGuest('failed')
         setGuestError(tRef.current('browser.guestFailed'))
+        setAgentFailed(false)
         updateAgentReady(false)
       })
 
     return () => {
-      cancelled = true
-      if (session !== null) void session.dispose()
-      if (view !== null) {
-        try {
-          view.remove()
-        } catch {
-          // The webview is already detached.
-        }
+      if (abortListener !== null && tab.signal !== undefined) {
+        tab.signal.removeEventListener('abort', abortListener)
       }
-      view = null
-      webviewRef.current = null
-      agentReadyRef.current = false
+      teardown()
     }
   }, [storageAccount, retryToken, tab.id, applyMode])
 
@@ -461,12 +541,32 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
     }
   }, [mode, tab.visible])
 
+  const marksSignature = batch.items
+    .map((item) =>
+      [
+        item.id,
+        item.order,
+        item.scope,
+        item.documentRect.x,
+        item.documentRect.y,
+        item.documentRect.width,
+        item.documentRect.height,
+        item.page.url,
+      ].join(':'),
+    )
+    .join('|')
+  const marks = React.useMemo(
+    () => marksForUrl(batch, currentUrl),
+    // Comments do not change pins; only the mark geometry and page do.
+    [marksSignature, currentUrl],
+  )
+
   React.useEffect(() => {
     if (!agentReady || guest !== 'ready') return
     const view = webviewRef.current
     if (view === null) return
-    void runAgentCommand(view, AGENT_SET_MARKS(marksForUrl(batch, currentUrl)))
-  }, [batch, currentUrl, agentReady, guest])
+    void runAgentCommand(view, AGENT_SET_MARKS(marks))
+  }, [marks, agentReady, guest])
 
   const navigate = (raw: string): void => {
     const checked = normalizeHttpUrl(raw)
@@ -477,10 +577,11 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
     setLoadError('')
     setAddress(checked.url)
     const view = webviewRef.current
-    if (view === null || guest !== 'ready' || !agentReadyRef.current) {
+    if (view === null || guest !== 'ready') {
       pendingUrlRef.current = checked.url
       return
     }
+    setAgentFailed(false)
     pendingUrlRef.current = ''
     void view.loadURL(checked.url).catch(() => {
       if (mountedRef.current) setLoadError(tRef.current('browser.loadFailed'))
@@ -493,6 +594,12 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
     setGuestError('')
     setLoadError('')
     setRetryToken((value) => value + 1)
+  }
+
+  const retryAgent = (): void => {
+    setAgentFailed(false)
+    setStatus(null)
+    retryInjectionRef.current?.()
   }
 
   const goBack = (): void => {
@@ -633,7 +740,6 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
   }
 
   const canPick = guest === 'ready' && agentReady && currentUrl !== '' && normalizeHttpUrl(currentUrl).ok
-  const hasOtherPages = batch.items.some((item) => item.page.url !== currentUrl)
   const barDisabled = guest === 'unsupported'
   const showEmptyState = guest === 'ready' && currentUrl === '' && !loading
 
@@ -662,6 +768,14 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
       {loadError !== '' ? (
         <div className="dsh-browser-annotator-notice dsh-browser-annotator-notice--error" role="alert">
           {loadError}
+        </div>
+      ) : null}
+      {guest === 'ready' && agentFailed ? (
+        <div className="dsh-browser-annotator-notice dsh-browser-annotator-notice--error" role="alert">
+          <span>{t('browser.agentUnavailable')}</span>
+          <button type="button" className="dsh-browser-annotator-notice__action" onClick={retryAgent}>
+            {t('browser.retry')}
+          </button>
         </div>
       ) : null}
       <div
@@ -698,8 +812,8 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
       />
       <SelectionPanel
         batch={batch}
+        currentUrl={currentUrl}
         screenshotIncluded={screenshotIncluded}
-        hasOtherPages={hasOtherPages}
         status={status}
         busy={working}
         t={t}

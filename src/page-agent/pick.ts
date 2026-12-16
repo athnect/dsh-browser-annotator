@@ -11,7 +11,7 @@ import {
   type SelectionMark,
 } from '../shared/contract'
 import { Overlay } from './overlay'
-import { describeElement, describeRegion } from './snapshot'
+import { describeElement, describeRegion, labelForElement } from './snapshot'
 
 interface Point {
   x: number
@@ -74,17 +74,23 @@ function pageInfo(): PageInfo {
   }
 }
 
-function hitTest(x: number, y: number, host: HTMLElement): Element | null {
-  let element = document.elementFromPoint(x, y)
-  while (element !== null && element.shadowRoot !== null) {
-    const inner = element.shadowRoot.elementFromPoint(x, y)
-    if (inner === null || inner === element) break
-    element = inner
+function hitTest(x: number, y: number, overlay: Overlay): Element | null {
+  overlay.setShieldsInteractive(false)
+  let element: Element | null
+  try {
+    element = document.elementFromPoint(x, y)
+    while (element !== null && element.shadowRoot !== null) {
+      const inner = element.shadowRoot.elementFromPoint(x, y)
+      if (inner === null || inner === element) break
+      element = inner
+    }
+  } finally {
+    overlay.setShieldsInteractive(true)
   }
   if (element === null) return null
   const closedHost = closedShadowHost(element)
   if (closedHost !== null) element = closedHost
-  if (element === host || host.contains(element)) return null
+  if (element === overlay.host || overlay.host.contains(element)) return null
   return element
 }
 
@@ -145,6 +151,11 @@ export function installAgent(): InternalAgentApi {
   let mode: PickMode | null = null
   let drag: DragState | null = null
   let lastPointer: Point | null = null
+  let hoverFrame = 0
+  let shieldFrame = 0
+  let hoveredElement: Element | null = null
+  let hoveredLabel = ''
+  let iframeObserver: MutationObserver | null = null
 
   function emit(event: PageEvent): void {
     if (queue.length >= LIMITS.maxQueuedEvents) queue.shift()
@@ -164,18 +175,93 @@ export function installAgent(): InternalAgentApi {
     }
   }
 
+  function resetHoverCache(): void {
+    hoveredElement = null
+    hoveredLabel = ''
+  }
+
+  function cancelHoverFrame(): void {
+    if (hoverFrame !== 0) {
+      window.cancelAnimationFrame(hoverFrame)
+      hoverFrame = 0
+    }
+  }
+
+  function hoverLabel(element: Element): string {
+    if (element === hoveredElement) return hoveredLabel
+    hoveredElement = element
+    hoveredLabel = labelForElement(element)
+    return hoveredLabel
+  }
+
   function refreshHover(): void {
     if (!armed) return
     if (mode !== 'element' || lastPointer === null) {
       overlay.hideHover()
       return
     }
-    const element = hitTest(lastPointer.x, lastPointer.y, overlay.host)
+    const element = hitTest(lastPointer.x, lastPointer.y, overlay)
     if (element === null) {
       overlay.hideHover()
       return
     }
-    overlay.showHover(toViewportRect(element.getBoundingClientRect()), describeElement(element).label)
+    overlay.showHover(toViewportRect(element.getBoundingClientRect()), hoverLabel(element))
+  }
+
+  function scheduleHover(): void {
+    if (hoverFrame !== 0) return
+    hoverFrame = window.requestAnimationFrame(() => {
+      hoverFrame = 0
+      refreshHover()
+    })
+  }
+
+  function iframeRects(): Rect[] {
+    const rects: Rect[] = []
+    for (const frame of Array.from(document.querySelectorAll('iframe, frame'))) {
+      const rect = toViewportRect(frame.getBoundingClientRect())
+      if (rect.width > 0 && rect.height > 0) rects.push(rect)
+    }
+    return rects
+  }
+
+  function syncIframeShields(): void {
+    if (!armed) {
+      overlay.setShields([])
+      return
+    }
+    overlay.setShields(iframeRects())
+  }
+
+  function scheduleShieldSync(): void {
+    if (!armed || shieldFrame !== 0) return
+    shieldFrame = window.requestAnimationFrame(() => {
+      shieldFrame = 0
+      if (armed) syncIframeShields()
+    })
+  }
+
+  function stopShieldTracking(): void {
+    if (iframeObserver !== null) {
+      iframeObserver.disconnect()
+      iframeObserver = null
+    }
+    if (shieldFrame !== 0) {
+      window.cancelAnimationFrame(shieldFrame)
+      shieldFrame = 0
+    }
+    overlay.setShields([])
+  }
+
+  function startShieldTracking(): void {
+    syncIframeShields()
+    if (iframeObserver !== null || typeof MutationObserver === 'undefined') return
+    const target = document.documentElement ?? document.body
+    if (target === null) return
+    iframeObserver = new MutationObserver(() => {
+      if (armed) scheduleShieldSync()
+    })
+    iframeObserver.observe(target, { childList: true, subtree: true })
   }
 
   function updateRegionPreview(): void {
@@ -192,6 +278,9 @@ export function installAgent(): InternalAgentApi {
     mode = null
     drag = null
     lastPointer = null
+    cancelHoverFrame()
+    resetHoverCache()
+    stopShieldTracking()
     overlay.setMode(null)
   }
 
@@ -207,7 +296,9 @@ export function installAgent(): InternalAgentApi {
     mode = nextMode
     drag = null
     lastPointer = null
+    resetHoverCache()
     overlay.setMode(nextMode)
+    startShieldTracking()
     return true
   }
 
@@ -257,15 +348,17 @@ export function installAgent(): InternalAgentApi {
 
   const onPointerMove = (event: PointerEvent): void => {
     if (!armed) return
+    suppress(event)
     if (mode === 'region') {
       if (drag === null) return
       drag.current = pointerPoint(event)
-      if (event.cancelable) event.preventDefault()
       updateRegionPreview()
+      scheduleShieldSync()
       return
     }
     lastPointer = { x: event.clientX, y: event.clientY }
-    refreshHover()
+    scheduleHover()
+    scheduleShieldSync()
   }
 
   const onPointerUp = (event: PointerEvent): void => {
@@ -285,9 +378,9 @@ export function installAgent(): InternalAgentApi {
     }
 
     lastPointer = { x: event.clientX, y: event.clientY }
-    const element = hitTest(event.clientX, event.clientY, overlay.host)
+    const element = hitTest(event.clientX, event.clientY, overlay)
     if (element !== null) emitElementPick(element)
-    refreshHover()
+    scheduleHover()
   }
 
   const onPointerCancel = (): void => {
@@ -303,21 +396,29 @@ export function installAgent(): InternalAgentApi {
   const onKeyDown = (event: KeyboardEvent): void => {
     if (!armed || event.key !== 'Escape') return
     suppress(event)
+    if (drag !== null) {
+      drag = null
+      overlay.hideHover()
+      return
+    }
     stop(true)
   }
 
   const onScrollOrResize = (): void => {
     if (!armed) return
+    scheduleShieldSync()
     if (mode === 'region') {
       if (drag !== null) updateRegionPreview()
       return
     }
-    refreshHover()
+    scheduleHover()
   }
 
   const onBlur = (): void => {
     drag = null
     lastPointer = null
+    cancelHoverFrame()
+    resetHoverCache()
     if (armed) overlay.hideHover()
   }
 
@@ -359,6 +460,7 @@ export function installAgent(): InternalAgentApi {
   }
 
   function drain(): string {
+    if (armed) syncIframeShields()
     const payload = JSON.stringify(queue)
     queue.length = 0
     return payload
@@ -367,6 +469,7 @@ export function installAgent(): InternalAgentApi {
   function cleanup(): void {
     for (const dispose of disposers.splice(0)) dispose()
     pauseForCapture()
+    cancelHoverFrame()
     overlay.dispose()
     queue.length = 0
     if (globalScope[AGENT_GLOBAL] === api) delete globalScope[AGENT_GLOBAL]

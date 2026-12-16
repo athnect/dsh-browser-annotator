@@ -71,8 +71,20 @@ describe('parseAgentDrain', () => {
   it('drops non-finite numbers, including numbers that overflow from JSON exponents', () => {
     const raw = JSON.stringify([pick()]).replace('"x":10', '"x":1e999')
     expect(parseAgentDrain(raw)).toEqual({ events: [], dropped: 1 })
-    const nan = pick({ rect: { ...rect, y: Number.NaN } })
-    expect(parseAgentDrain([nan])).toEqual({ events: [], dropped: 1 })
+  })
+
+  it('drops non-string output and oversized raw payloads', () => {
+    expect(parseAgentDrain([pick()])).toEqual({ events: [], dropped: 1 })
+    expect(parseAgentDrain('x'.repeat(LIMITS.maxDrainLength + 1))).toEqual({ events: [], dropped: 1 })
+  })
+
+  it('caps parsed arrays to the queue limit before iterating', () => {
+    const valid = pick()
+    const result = parseAgentDrain(
+      JSON.stringify(Array.from({ length: LIMITS.maxQueuedEvents + 3 }, () => valid)),
+    )
+    expect(result.events).toHaveLength(LIMITS.maxQueuedEvents)
+    expect(result.dropped).toBe(3)
   })
 
   it('drops oversized strings', () => {
@@ -102,6 +114,13 @@ describe('parseAgentDrain', () => {
     expect(
       parseAgentDrain(JSON.stringify([elementWithoutElement, regionWithoutRegion, elementWithRegion])),
     ).toEqual({ events: [], dropped: 3 })
+  })
+
+  it('requires at least one locator for an element selection', () => {
+    const emptyLocators = pick({
+      element: { ...selection().element, locators: [] },
+    })
+    expect(parseAgentDrain(JSON.stringify([emptyLocators]))).toEqual({ events: [], dropped: 1 })
   })
 
   it('keeps valid events and counts dropped neighbors', () => {

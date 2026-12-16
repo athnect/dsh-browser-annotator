@@ -6,7 +6,17 @@ import {
   type RegionMetadata,
   type StyleProperty,
 } from '../shared/contract'
-import { accessibleName, candidateLocators, computedRole, isStableId, normalizeText, stableClasses, visibleText } from './locator'
+import {
+  accessibleName,
+  candidateLocators,
+  computedRole,
+  isElementHidden,
+  isStableId,
+  normalizeText,
+  redactSecrets,
+  stableClasses,
+  visibleText,
+} from './locator'
 
 const SKIP_TAGS = new Set([
   'script',
@@ -97,21 +107,22 @@ function safeTag(element: Element): string | null {
 function safeAttributeValue(name: (typeof ATTRIBUTE_ALLOWLIST)[number], element: Element): string | null {
   if (name === 'class') {
     const classes = stableClasses(element)
-    return classes.length === 0 ? null : classes.join(' ')
+    return classes.length === 0 ? null : redactSecrets(classes.join(' '))
   }
   if (name === 'id') {
     const id = element.getAttribute('id')?.trim() ?? ''
-    return id !== '' && isStableId(id) ? id : null
+    return id !== '' && isStableId(id) ? redactSecrets(id) : null
   }
   const value = element.getAttribute(name)
   if (value === null) return null
   const normalized = normalizeText(value)
   if (normalized === '') return null
-  return normalized.slice(0, MAX_ATTRIBUTE_LENGTH)
+  return redactSecrets(normalized).slice(0, MAX_ATTRIBUTE_LENGTH)
 }
 
 function serializeElement(element: Element, state: SerializerState, depth: number): void {
   if (state.length >= state.limit || depth > MAX_SERIALIZER_DEPTH) return
+  if (isElementHidden(element)) return
   const tag = safeTag(element)
   if (tag === null) return
 
@@ -134,7 +145,7 @@ function serializeElement(element: Element, state: SerializerState, depth: numbe
   for (const child of Array.from(element.childNodes)) {
     if (state.length >= state.limit) break
     if (child.nodeType === Node.TEXT_NODE) {
-      const text = normalizeText((child as Text).data)
+      const text = redactSecrets(normalizeText((child as Text).data))
       if (text !== '') append(state, escapeText(text))
     } else if (child.nodeType === Node.ELEMENT_NODE) {
       serializeElement(child as Element, state, depth + 1)
@@ -193,6 +204,10 @@ function labelFor(element: Element, name: string): string {
   return tag
 }
 
+export function labelForElement(element: Element): string {
+  return redactSecrets(labelFor(element, accessibleName(element)))
+}
+
 export function describeElement(element: Element): { element: ElementMetadata; label: string } {
   const tag = element.tagName.toLowerCase()
   const name = accessibleName(element)
@@ -217,7 +232,7 @@ export function describeElement(element: Element): { element: ElementMetadata; l
   if (styles !== undefined) metadata.styles = styles
   if (shadowPath !== undefined) metadata.shadowPath = shadowPath
 
-  return { element: metadata, label: labelFor(element, name) }
+  return { element: metadata, label: redactSecrets(labelFor(element, name)) }
 }
 
 function intersects(rect: DOMRect, region: Rect): boolean {
@@ -230,7 +245,8 @@ function intersects(rect: DOMRect, region: Rect): boolean {
   )
 }
 
-const REGION_SKIP_SELECTOR = 'script, style, noscript, template, textarea, select, option, [aria-hidden="true"]'
+const REGION_SKIP_SELECTOR =
+  'script, style, noscript, template, textarea, select, option, [aria-hidden="true"], [hidden], [inert]'
 
 function collectRegionText(region: Rect, maxLength: number): string {
   if (maxLength <= 0) return ''
@@ -243,13 +259,14 @@ function collectRegionText(region: Rect, maxLength: number): string {
     acceptNode(node) {
       const parent = node.parentElement
       if (parent === null || parent.closest(REGION_SKIP_SELECTOR) !== null) return NodeFilter.FILTER_REJECT
+      if (isElementHidden(parent)) return NodeFilter.FILTER_REJECT
       return NodeFilter.FILTER_ACCEPT
     },
   })
   let node = walker.nextNode()
   while (node !== null && total < maxLength) {
     const textNode = node as Text
-    const text = normalizeText(textNode.data)
+    const text = redactSecrets(normalizeText(textNode.data))
     if (text !== '') {
       let hit = false
       try {

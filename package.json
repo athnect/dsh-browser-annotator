@@ -57,14 +57,21 @@
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "check:guards": "node scripts/check-guards.mjs",
-    "test": "npm run build && vitest run tests/unit && playwright test",
-    "check": "npm run typecheck && npm run check:guards && npm test"
+    "check:build": "git diff --exit-code -- lib dist",
+    "test": "npm run build && vitest run tests/unit tests/client && playwright test",
+    "check": "npm run typecheck && npm run check:guards && npm test && npm run check:build"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "esbuild": "^0.28.2",
+    "jsdom": "^31.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }

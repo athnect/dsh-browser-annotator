@@ -26,6 +26,7 @@ export const LIMITS = {
   maxShadowPathLength: 8,
   maxShadowPathEntryLength: 200,
   maxQueuedEvents: 32,
+  maxDrainLength: 512_000,
 } as const
 
 export const LOCATOR_KINDS = ['testid', 'id', 'role', 'label', 'text', 'css'] as const

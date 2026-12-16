@@ -20,6 +20,8 @@ function makeDiv(document: Document): HTMLElement {
 export class Overlay {
   readonly host: HTMLElement
   private readonly marksLayer: HTMLElement
+  private readonly shieldLayer: HTMLElement
+  private readonly shields: HTMLElement[] = []
   private readonly highlight: HTMLElement
   private readonly badge: HTMLElement
   private readonly pill: HTMLElement
@@ -55,6 +57,14 @@ export class Overlay {
     hoverLayer.style.width = '100vw'
     hoverLayer.style.height = '100vh'
     hoverLayer.style.pointerEvents = 'none'
+
+    this.shieldLayer = makeDiv(document)
+    this.shieldLayer.style.position = 'fixed'
+    this.shieldLayer.style.top = '0'
+    this.shieldLayer.style.left = '0'
+    this.shieldLayer.style.width = '0'
+    this.shieldLayer.style.height = '0'
+    this.shieldLayer.style.pointerEvents = 'none'
 
     this.highlight = makeDiv(document)
     this.highlight.style.position = 'fixed'
@@ -105,7 +115,7 @@ export class Overlay {
     this.pill.style.pointerEvents = 'none'
     this.pill.style.display = 'none'
 
-    hoverLayer.append(this.highlight, this.badge, this.pill)
+    hoverLayer.append(this.shieldLayer, this.highlight, this.badge, this.pill)
     shadow.append(this.marksLayer, hoverLayer)
     ;(document.documentElement ?? document.body).appendChild(this.host)
   }
@@ -114,6 +124,7 @@ export class Overlay {
     this.hideHover()
     if (mode === null) {
       this.pill.style.display = 'none'
+      this.setShields([])
       return
     }
     this.pill.textContent =
@@ -144,6 +155,31 @@ export class Overlay {
   hideHover(): void {
     this.highlight.style.display = 'none'
     this.badge.style.display = 'none'
+  }
+
+  setShields(rects: readonly ViewportRect[]): void {
+    this.shieldLayer.replaceChildren()
+    this.shields.length = 0
+    for (const rect of rects) {
+      if (!Number.isFinite(rect.x) || !Number.isFinite(rect.y)) continue
+      if (!Number.isFinite(rect.width) || !Number.isFinite(rect.height)) continue
+      if (rect.width <= 0 || rect.height <= 0) continue
+      const shield = makeDiv(this.host.ownerDocument)
+      shield.style.position = 'fixed'
+      shield.style.left = `${rect.x}px`
+      shield.style.top = `${rect.y}px`
+      shield.style.width = `${rect.width}px`
+      shield.style.height = `${rect.height}px`
+      shield.style.background = 'transparent'
+      shield.style.pointerEvents = 'auto'
+      shield.style.cursor = 'crosshair'
+      this.shieldLayer.appendChild(shield)
+      this.shields.push(shield)
+    }
+  }
+
+  setShieldsInteractive(interactive: boolean): void {
+    for (const shield of this.shields) shield.style.pointerEvents = interactive ? 'auto' : 'none'
   }
 
   setMarks(marks: readonly SelectionMark[]): void {

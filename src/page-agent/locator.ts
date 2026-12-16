@@ -45,7 +45,51 @@ const ROLE_PEER_SELECTOR = [
   'form',
 ].join(', ')
 
-const SKIP_TEXT_SELECTOR = 'script, style, noscript, template, textarea, select, option, [aria-hidden="true"]'
+const SKIP_TEXT_SELECTOR =
+  'script, style, noscript, template, textarea, select, option, [aria-hidden="true"], [hidden], [inert]'
+
+const SECRET_PATTERNS: readonly RegExp[] = [
+  /\bsk-(?:live-|test-|prod-)?[A-Za-z0-9_-]{8,}\b/g,
+  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
+  /\bAKIA[0-9A-Z]{16}\b/g,
+  /\bAIza[0-9A-Za-z_-]{20,}\b/g,
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
+  /\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*/gi,
+  /\b(?:api[\s_-]?key|apikey|access[\s_-]?token|auth[\s_-]?token|refresh[\s_-]?token|client[\s_-]?secret|secret[\s_-]?key|password|passwd|token|secret)\s*[:=]\s*["']?[A-Za-z0-9._~+/-]{8,}["']?/gi,
+]
+
+export function redactSecrets(value: string): string {
+  let text = value
+  for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, '[redacted]')
+  return text
+}
+
+export function isElementHidden(element: Element): boolean {
+  if (element.hasAttribute('hidden') || element.hasAttribute('inert')) return true
+  if ((element.getAttribute('aria-hidden') ?? '').toLowerCase() === 'true') return true
+  const check = (
+    element as Element & {
+      checkVisibility?: (options?: { checkOpacity?: boolean; checkVisibilityCSS?: boolean }) => boolean
+    }
+  ).checkVisibility
+  if (typeof check === 'function') {
+    try {
+      return !check.call(element, { checkOpacity: true, checkVisibilityCSS: true })
+    } catch {
+      // Fall through to computed-style checks.
+    }
+  }
+  try {
+    const style = window.getComputedStyle(element)
+    if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return true
+    if (style.opacity === '0') return true
+  } catch {
+    // A detached or non-rendered element has nothing to extract.
+  }
+  return false
+}
 
 export function normalizeText(value: string): string {
   return value.replace(/\s+/g, ' ').trim()
@@ -186,6 +230,7 @@ export function visibleText(element: Element, maxLength: number = LIMITS.maxText
     acceptNode(node) {
       const parent = node.parentElement
       if (parent === null || parent.closest(SKIP_TEXT_SELECTOR) !== null) return NodeFilter.FILTER_REJECT
+      if (isElementHidden(parent)) return NodeFilter.FILTER_REJECT
       return NodeFilter.FILTER_ACCEPT
     },
   })
@@ -193,7 +238,7 @@ export function visibleText(element: Element, maxLength: number = LIMITS.maxText
   while (node !== null && total < maxLength) {
     const textNode = node as Text
     if (textNodeVisible(textNode, range)) {
-      const text = normalizeText(textNode.data)
+      const text = redactSecrets(normalizeText(textNode.data))
       if (text !== '') {
         const separator = parts.length === 0 ? '' : ' '
         const room = maxLength - total - separator.length
@@ -209,7 +254,7 @@ export function visibleText(element: Element, maxLength: number = LIMITS.maxText
   return parts.join(' ')
 }
 
-export function accessibleName(element: Element): string {
+function accessibleNameRaw(element: Element): string {
   const ariaLabel = normalizeText(element.getAttribute('aria-label') ?? '')
   if (ariaLabel !== '') return ariaLabel.slice(0, LIMITS.maxTextLength)
 
@@ -237,6 +282,10 @@ export function accessibleName(element: Element): string {
     return visibleText(element, LIMITS.maxTextLength)
   }
   return ''
+}
+
+export function accessibleName(element: Element): string {
+  return redactSecrets(accessibleNameRaw(element)).slice(0, LIMITS.maxTextLength)
 }
 
 function rolePeers(element: Element, role: string): Element[] {
@@ -300,7 +349,7 @@ function stableClassSelector(element: Element): string {
   return `${tag}${classes.map((name) => `.${CSS.escape(name)}`).join('')}`
 }
 
-function structuralCssPath(element: Element, root: Document | ShadowRoot): string {
+function structuralCssPath(element: Element, root: Document | ShadowRoot, includeClasses: boolean): string {
   const segments: string[] = []
   let current: Element | null = element
   for (let depth = 0; current !== null && depth < 8; depth += 1) {
@@ -311,7 +360,7 @@ function structuralCssPath(element: Element, root: Document | ShadowRoot): strin
       segments.unshift(idSelector)
       break
     }
-    let segment = stableClassSelector(node)
+    let segment = includeClasses ? stableClassSelector(node) : node.tagName.toLowerCase()
     const parent: Element | null = node.parentElement
     if (parent !== null) {
       const sameTag = Array.from(parent.children).filter((child) => child.tagName === node.tagName)
@@ -327,7 +376,16 @@ function structuralCssPath(element: Element, root: Document | ShadowRoot): strin
   return segments.join(' > ')
 }
 
-function cssCandidate(element: Element, root: Document | ShadowRoot): LocatorCandidate | null {
+function boundedCssPath(element: Element, root: Document | ShadowRoot): string {
+  const detailed = structuralCssPath(element, root, true)
+  if (detailed !== '' && detailed.length <= LIMITS.maxLocatorValueLength) return detailed
+  const tagOnly = structuralCssPath(element, root, false)
+  if (tagOnly !== '' && tagOnly.length <= LIMITS.maxLocatorValueLength) return tagOnly
+  const tag = element.tagName.toLowerCase()
+  return tag !== '' && tag.length <= LIMITS.maxLocatorValueLength ? tag : '*'
+}
+
+function cssCandidate(element: Element, root: Document | ShadowRoot): LocatorCandidate {
   const tag = element.tagName.toLowerCase()
   const id = element.getAttribute('id')?.trim() ?? ''
   const idSelector = isStableId(id) ? `#${CSS.escape(id)}` : ''
@@ -338,8 +396,7 @@ function cssCandidate(element: Element, root: Document | ShadowRoot): LocatorCan
   if (classSelector !== tag && uniqueInRoot(root, classSelector)) {
     return { kind: 'css', value: classSelector, unique: true }
   }
-  const path = structuralCssPath(element, root)
-  if (path === '' || path.length > LIMITS.maxLocatorValueLength) return null
+  const path = boundedCssPath(element, root)
   return { kind: 'css', value: path, unique: uniqueInRoot(root, path) }
 }
 
@@ -355,6 +412,6 @@ export function candidateLocators(element: Element): LocatorCandidate[] {
   const text = textCandidate(element)
   if (text !== null) candidates.push(text)
   const css = cssCandidate(element, root)
-  if (css !== null) candidates.push(css)
+  candidates.push(css)
   return candidates.slice(0, LIMITS.maxLocators)
 }
