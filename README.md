@@ -123,7 +123,7 @@ The approved design is in [docs/superpowers/specs/2026-12-16-dsh-browser-annotat
 
 Unit tests cover URL policy, page-event validation, context formatting and reduction, the selection batch, lease lifecycle, delivery, package metadata, and repository guards. React component tests drive `AnnotatorTab` with a fake DSH runtime and guest bridge, covering injection failure and retry, lease disposal, marks sync, selection panel state, quote and send paths, screenshots, popups, and hidden-tab persistence. Playwright tests drive the page agent in Chromium for picking, overlay behavior, click suppression, strict page CSP, shadow roots, frame shielding, hidden-content exclusion, secret redaction, form-data exclusion, locator candidates, region text, and marks.
 
-CI runs `npm run check` on Windows, Ubuntu, and macOS, including a build-drift check that fails when committed `lib/` or `dist/` artifacts do not match a fresh build. Manual DSH Desktop UI smoke results are recorded in the changelog when a release is signed off.
+CI runs `npm run check` on Windows, Ubuntu, and macOS, including a build-drift check that fails when committed `lib/` or `dist/` artifacts do not match a fresh build. The 0.1.0 verification record, including the exact DSH Desktop version, CI run, and current manual UI smoke status, is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing and security
 
