@@ -689,6 +689,43 @@ describe('Browser annotation runtime', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('completes navigate commands that resolve through in-page navigation', async () => {
+    const harness = createBrowserHarness()
+    const tools = connectToolBridge(harness)
+    await startReadyTab(harness)
+    const view = harness.views[0]!
+    const hashUrl = `${INITIAL_URL}#section`
+    view.loadURL = vi.fn(async (nextUrl: string) => {
+      view.loadURLs.push(nextUrl)
+      view.emitInPageNavigation(nextUrl)
+    })
+    await act(async () => {
+      await tools.router.handleCommand(
+        toolCommand('cmd-hash', 'navigate', { action: 'open', url: hashUrl }),
+      )
+    })
+    expect(tools.replies[0]).toMatchObject({
+      v: 1,
+      id: 'cmd-hash',
+      ok: true,
+      result: { page: { url: hashUrl }, ready: true, loading: false },
+    })
+
+    view.canGoBack = () => true
+    view.goBack = vi.fn(() => {
+      view.emitInPageNavigation(PAGE_TWO_URL)
+    })
+    await act(async () => {
+      await tools.router.handleCommand(toolCommand('cmd-back', 'navigate', { action: 'back' }))
+    })
+    expect(tools.replies[1]).toMatchObject({
+      v: 1,
+      id: 'cmd-back',
+      ok: true,
+      result: { page: { url: PAGE_TWO_URL }, ready: true, loading: false },
+    })
+  })
+
   it('clicks through native input when the webview supports it and falls back otherwise', async () => {
     const harness = createBrowserHarness()
     const tools = connectToolBridge(harness)

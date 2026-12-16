@@ -658,6 +658,9 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
           if (cancelled) return
           const navigation = event as WebviewNavigationEvent
           if (navigation.isMainFrame === false) return
+          navEpochRef.current += 1
+          loadingRef.current = false
+          setLoading(false)
           clearManualMode()
           syncNavigation(navigation.url)
           if (!localAgentReady && !localAgentFailed) void injectAndFlush()
@@ -935,10 +938,10 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
         fail(new BrowserCommandFailure('navigation-failed', 'The page could not be reloaded.'))
       }
     }
-    const started = await waitForCondition(() => navEpochRef.current > before, 7000, signal)
+    const started = await waitForCondition(() => navEpochRef.current > before, 5000, signal)
     if (started === 'aborted') fail(new BrowserCommandFailure('cancelled', 'The browser command was cancelled.'))
     if (started === 'timeout') fail(new BrowserCommandFailure('navigation-timeout', 'The page did not start loading in time.'))
-    const loaded = await waitForCondition(() => !loadingRef.current, 7000, signal)
+    const loaded = await waitForCondition(() => !loadingRef.current, 10_000, signal)
     if (loaded === 'aborted') fail(new BrowserCommandFailure('cancelled', 'The browser command was cancelled.'))
     if (loaded === 'timeout') fail(new BrowserCommandFailure('navigation-timeout', 'The page did not finish loading in time.'))
     if (loadErrorRef.current !== '') throw new BrowserCommandFailure('navigation-failed', loadErrorRef.current)
