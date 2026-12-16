@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { LIMITS, type PendingSelection } from '../shared/contract'
+import { redactSecrets } from '../shared/redact'
 import type { SelectionBatch } from './selection-state'
 import type { Translate } from './dsh-types'
 
@@ -46,7 +47,8 @@ function locatorHint(item: PendingSelection, t: Translate): string {
 
 function SelectionCard({ item, foreign, busy, t, onComment, onRemove }: SelectionCardProps): React.ReactElement {
   const commentId = `dsh-browser-annotator-comment-${item.id}`
-  const hint = locatorHint(item, t)
+  const hint = redactSecrets(locatorHint(item, t))
+  const label = redactSecrets(item.label)
   const kind = item.scope === 'element' ? t('selections.element') : t('selections.region')
   return (
     <article className="dsh-browser-annotator-card" aria-label={t('selections.order', { order: item.order })}>
@@ -59,8 +61,8 @@ function SelectionCard({ item, foreign, busy, t, onComment, onRemove }: Selectio
             <span className="dsh-browser-annotator-card__kind">{kind}</span>
             {foreign ? <span className="dsh-browser-annotator-card__page">{t('selections.otherPage')}</span> : null}
           </span>
-          <span className="dsh-browser-annotator-card__label" title={item.label}>
-            {item.label}
+          <span className="dsh-browser-annotator-card__label" title={label}>
+            {label}
           </span>
         </div>
         <button

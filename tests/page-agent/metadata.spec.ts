@@ -326,6 +326,7 @@ test('omits hidden subtrees and redacts secret-looking values from the excerpt',
   expect(serialized).not.toContain('aria-hidden-token-2222')
   expect(serialized).not.toContain('display-none-token-3333')
   expect(serialized).not.toContain('visibility-hidden-token-4444')
+  expect(serialized).not.toContain('opacity-contents-token-5555')
   expect(serialized).not.toContain('sk-live-secret-123456')
   expect(serialized).not.toContain('sk-live-attribute-999999')
   expect(serialized).not.toContain('sk-live-title-123456789')

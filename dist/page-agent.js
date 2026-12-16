@@ -333,7 +333,7 @@
         try {
           const style2 = window.getComputedStyle(current);
           if (style2.display === "contents") {
-            if (style2.visibility === "hidden" || style2.visibility === "collapse") return true;
+            if (style2.opacity === "0" || style2.visibility === "hidden" || style2.visibility === "collapse") return true;
             current = current.parentElement;
             continue;
           }
@@ -349,7 +349,7 @@
         return false;
       }
       if (style.display === "contents") {
-        if (style.visibility === "hidden" || style.visibility === "collapse") return true;
+        if (style.opacity === "0" || style.visibility === "hidden" || style.visibility === "collapse") return true;
         current = current.parentElement;
         continue;
       }

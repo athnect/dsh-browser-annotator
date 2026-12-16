@@ -204,6 +204,7 @@ describe('formatSelectionContext', () => {
         viewport: { width: 1440, height: 900, dpr: 2 },
       },
       label: 'button "sk-live-label-123456789"',
+      comment: 'Keep this user text: sk-live-comment-123456789',
       element: element({
         name: 'API key: sk-live-name-123456789',
         text: 'sk-live-text-123456789',
@@ -228,5 +229,6 @@ describe('formatSelectionContext', () => {
     expect(text).toContain('Page: API key: [redacted]')
     expect(text).toContain('testid: [redacted] (unique)')
     expect(text).toContain('Shadow path: div#[redacted]')
+    expect(text).toContain('User comment: "Keep this user text: sk-live-comment-123456789"')
   })
 })

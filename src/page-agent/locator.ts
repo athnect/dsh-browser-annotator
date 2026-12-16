@@ -72,7 +72,7 @@ export function isElementHidden(element: Element): boolean {
       try {
         const style = window.getComputedStyle(current)
         if (style.display === 'contents') {
-          if (style.visibility === 'hidden' || style.visibility === 'collapse') return true
+          if (style.opacity === '0' || style.visibility === 'hidden' || style.visibility === 'collapse') return true
           current = current.parentElement
           continue
         }
@@ -88,7 +88,7 @@ export function isElementHidden(element: Element): boolean {
       return false
     }
     if (style.display === 'contents') {
-      if (style.visibility === 'hidden' || style.visibility === 'collapse') return true
+      if (style.opacity === '0' || style.visibility === 'hidden' || style.visibility === 'collapse') return true
       current = current.parentElement
       continue
     }
