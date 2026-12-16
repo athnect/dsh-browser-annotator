@@ -395,6 +395,7 @@ export const STYLES = `
 .dsh-browser-annotator-feedback-toggle:focus-visible,
 .dsh-browser-annotator-feedback-prompt__save:focus-visible,
 .dsh-browser-annotator-feedback-tool:focus-visible,
+.dsh-browser-annotator-feedback-recording__stop:focus-visible,
 .dsh-browser-annotator-feedback-send:focus-visible {
   outline: 2px solid #93c5fd;
   outline-offset: 2px;
@@ -514,6 +515,80 @@ export const STYLES = `
   color: #bbf7d0;
 }
 
+.dsh-browser-annotator-feedback-recording {
+  position: absolute;
+  left: 50%;
+  bottom: 76px;
+  z-index: 16;
+  max-width: calc(100% - 32px);
+  padding: 5px 6px 5px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transform: translateX(-50%);
+  border: 1px solid rgba(248, 113, 113, 0.48);
+  border-radius: 999px;
+  background: rgba(17, 24, 39, 0.94);
+  color: #fee2e2;
+  font-size: 11.5px;
+  line-height: 1.35;
+  white-space: nowrap;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.26);
+  pointer-events: auto;
+}
+
+.dsh-browser-annotator-feedback-recording__dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: #ef4444;
+  animation: dsh-browser-annotator-recording-pulse 1.2s ease-in-out infinite;
+}
+
+.dsh-browser-annotator-feedback-recording__label {
+  font-variant-numeric: tabular-nums;
+}
+
+.dsh-browser-annotator-feedback-recording__stop {
+  flex: none;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #ffffff;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.dsh-browser-annotator-feedback-recording__stop:hover:not(:disabled) {
+  background: #b91c1c;
+}
+
+.dsh-browser-annotator-feedback-recording__stop:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@keyframes dsh-browser-annotator-recording-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dsh-browser-annotator-feedback-recording__dot {
+    animation: none;
+  }
+}
+
 .dsh-browser-annotator-feedback-toolbar {
   position: absolute;
   left: 50%;
@@ -561,6 +636,19 @@ export const STYLES = `
 
 .dsh-browser-annotator-feedback-tool[data-active="true"]:hover:not(:disabled) {
   background: #1d4ed8;
+}
+
+.dsh-browser-annotator-feedback-record[data-active="true"] {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.dsh-browser-annotator-feedback-record[data-active="true"]:hover:not(:disabled) {
+  background: #b91c1c;
+}
+
+.dsh-browser-annotator-feedback-record[data-ready="true"]:not([data-active="true"]) {
+  color: #fca5a5;
 }
 
 .dsh-browser-annotator-feedback-tool:disabled {
@@ -634,6 +722,10 @@ export const STYLES = `
   }
 
   .dsh-browser-annotator-feedback-status {
+    bottom: 64px;
+  }
+
+  .dsh-browser-annotator-feedback-recording {
     bottom: 64px;
   }
 }

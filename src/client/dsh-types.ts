@@ -34,11 +34,19 @@ export interface SessionsService {
   binding(sessionId: string): SessionBinding | undefined
 }
 
-export type ImageUploadResult =
+export type FileUploadResult =
   | { ok: true; value: { receiptId: string } }
   | { ok: false; error?: unknown }
 
+export type ImageUploadResult = FileUploadResult
+
 export interface FileUploadService {
+  upload?(
+    sessionId: string,
+    data: Blob,
+    name?: string,
+    signal?: AbortSignal,
+  ): Promise<FileUploadResult>
   uploadImage(
     sessionId: string,
     data: Blob,

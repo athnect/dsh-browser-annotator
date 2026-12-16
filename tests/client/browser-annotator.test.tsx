@@ -26,9 +26,10 @@ const DRAW = 'Draw'
 const RECTANGLE = 'Rectangle'
 const TEXT_TOOL = 'Text'
 const POINTER_TOOL = 'Select elements or drag a region'
-const CLEAR_ANNOTATIONS = 'Clear annotations'
+const CLEAR_ANNOTATIONS = 'Clear annotations and attachments'
 const SEND_FEEDBACK = 'Send feedback'
 const PROMPT_LABEL = 'Tell the agent what to change'
+const CAPTURE_SCREENSHOT = 'Capture screenshot'
 
 function toolCommand(
   id: string,
@@ -380,10 +381,78 @@ describe('Browser annotation runtime', () => {
     await openFeedback(harness)
     fireEvent.click(sendButton())
     await waitFor(() => {
-      screen.getByText('Add an annotation or tell the agent what to change first.')
+      screen.getByText('Add an annotation, capture a screenshot or recording, or tell the agent what to change first.')
     })
     expect(harness.sessionPrompt).not.toHaveBeenCalled()
     expect(harness.fileUpload.uploadImage).not.toHaveBeenCalled()
+  })
+
+  it('captures a screenshot without annotations and sends it as feedback', async () => {
+    const harness = createBrowserHarness()
+    await startReadyTab(harness)
+    const view = harness.views[0]!
+    await openFeedback(harness)
+    const capture = toolButton(CAPTURE_SCREENSHOT)
+    expect(capture.getAttribute('aria-pressed')).toBe('false')
+
+    fireEvent.click(capture)
+    await waitFor(() => {
+      screen.getByText('Screenshot attached. Send when ready.')
+    })
+    expect(view.capturePage).toHaveBeenCalledTimes(1)
+    expect(capture.getAttribute('aria-pressed')).toBe('true')
+    expect(rootAttribute('data-screenshot-ready')).toBe('true')
+    expect(harness.sessionPrompt).not.toHaveBeenCalled()
+
+    fireEvent.click(sendButton())
+    await waitFor(() => {
+      expect(harness.sessionPrompt).toHaveBeenCalledTimes(1)
+    })
+    expect(view.capturePage).toHaveBeenCalledTimes(1)
+    expect(harness.fileUpload.uploadImage).toHaveBeenCalledTimes(1)
+    const [content] = harness.sessionPrompt.mock.calls[0] as [
+      Array<{ type: string; receiptId?: string; text?: string }>,
+    ]
+    expect(content).toHaveLength(2)
+    expect(content[0]).toEqual({ type: 'file', receiptId: 'receipt-1' })
+    const text = content[1]?.text ?? ''
+    expect(text).toContain('Browser feedback context (v1).')
+    expect(text).toContain('Screenshot: attached for the current page (https://shop.example/checkout).')
+    expect(text).toContain('Page: Shop page')
+    expect(text).toContain('URL: https://shop.example/checkout')
+    expect(text).not.toContain('Visual annotations:')
+    await waitFor(() => {
+      expect(rootAttribute('data-screenshot-ready')).toBe('false')
+      screen.getByText('Sent to the session.')
+    })
+    expect(capture.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('clears a captured screenshot and reports capture failure', async () => {
+    const harness = createBrowserHarness()
+    await startReadyTab(harness)
+    const view = harness.views[0]!
+    await openFeedback(harness)
+    view.captureFails = true
+    fireEvent.click(toolButton(CAPTURE_SCREENSHOT))
+    await waitFor(() => {
+      screen.getByText('The screenshot could not be captured.')
+    })
+    expect(rootAttribute('data-screenshot-ready')).toBe('false')
+
+    view.captureFails = false
+    fireEvent.click(toolButton(CAPTURE_SCREENSHOT))
+    await waitFor(() => {
+      screen.getByText('Screenshot attached. Send when ready.')
+    })
+    fireEvent.click(toolButton(CLEAR_ANNOTATIONS))
+    await waitFor(() => {
+      expect(rootAttribute('data-screenshot-ready')).toBe('false')
+    })
+    expect(toolButton(CAPTURE_SCREENSHOT).getAttribute('aria-pressed')).toBe('false')
+    await waitFor(() => {
+      expect(toolButton(CLEAR_ANNOTATIONS).disabled).toBe(true)
+    })
   })
 
   it('clears visual and pointer annotations with the trash control', async () => {

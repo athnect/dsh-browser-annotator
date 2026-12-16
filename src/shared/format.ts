@@ -8,6 +8,26 @@ export type FormatResult =
   | { ok: true; text: string; omitted: OmittedField[] }
   | { ok: false; reason: 'context-too-large' }
 
+export interface FeedbackRecordingInfo {
+  durationMs: number
+  bytes: number
+  mimeType: string
+}
+
+export function formatRecordingDuration(durationMs: number): string {
+  const total = Math.max(0, Math.floor(durationMs / 1000))
+  const minutes = Math.floor(total / 60)
+  const seconds = total % 60
+  return `${minutes}:${String(seconds).padStart(2, '0')}`
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  const kilobytes = bytes / 1024
+  if (kilobytes < 1024) return `${kilobytes.toFixed(1)} KB`
+  return `${(kilobytes / 1024).toFixed(1)} MB`
+}
+
 interface RenderConfig {
   includeStyles: boolean
   includeDom: boolean
@@ -219,6 +239,7 @@ export interface FeedbackContextOptions {
   currentPageUrl: string
   pageTitle: string
   screenshotIncluded: boolean
+  recording?: FeedbackRecordingInfo
 }
 
 function feedbackHeader(options: FeedbackContextOptions): string[] {
@@ -239,6 +260,12 @@ function feedbackHeader(options: FeedbackContextOptions): string[] {
       options.screenshotIncluded
         ? `Visual annotations: ${count === 1 ? '1 mark is' : `${count} marks are`} drawn on the attached screenshot.`
         : `Visual annotations: ${count === 1 ? '1 mark was' : `${count} marks were`} drawn, but no screenshot is attached.`,
+    )
+  }
+  if (options.recording !== undefined) {
+    const mediaType = options.recording.mimeType.split(';')[0] || 'video'
+    lines.push(
+      `Recording: screen recording of the current page attached (${formatRecordingDuration(options.recording.durationMs)}, ${mediaType}, ${formatFileSize(options.recording.bytes)}).`,
     )
   }
   if (options.instruction !== '') {
@@ -272,6 +299,20 @@ export function formatFeedbackContext(
     options.visualAnnotationCount > LIMITS.maxVisualMarks
   ) {
     return { ok: false, reason: 'context-too-large' }
+  }
+  if (options.recording !== undefined) {
+    const { durationMs, bytes, mimeType } = options.recording
+    if (
+      !Number.isFinite(durationMs) ||
+      durationMs < 0 ||
+      !Number.isFinite(bytes) ||
+      bytes < 0 ||
+      typeof mimeType !== 'string' ||
+      mimeType.length === 0 ||
+      mimeType.length > 100
+    ) {
+      return { ok: false, reason: 'context-too-large' }
+    }
   }
   const normalized: FeedbackContextOptions = { ...options, instruction }
   const stage: RenderConfig = { ...FULL_RENDER }

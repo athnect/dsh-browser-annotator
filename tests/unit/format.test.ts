@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { ElementMetadata, PendingSelection } from '../../src/shared/contract'
 import { LIMITS } from '../../src/shared/contract'
-import { formatFeedbackContext, formatSelectionContext } from '../../src/shared/format'
+import {
+  formatFeedbackContext,
+  formatRecordingDuration,
+  formatSelectionContext,
+} from '../../src/shared/format'
 
 const pageUrl = 'https://shop.example/checkout?user=alice&token=secret'
 
@@ -292,6 +296,53 @@ describe('formatFeedbackContext', () => {
         currentPageUrl: pageUrl,
         pageTitle: 'Checkout',
         screenshotIncluded: true,
+      }),
+    ).toEqual({ ok: false, reason: 'context-too-large' })
+  })
+
+  it('describes an attached screen recording with duration, type, and size', () => {
+    const result = formatFeedbackContext({
+      items: [],
+      instruction: '',
+      visualAnnotationCount: 0,
+      currentPageUrl: pageUrl,
+      pageTitle: 'Checkout',
+      screenshotIncluded: false,
+      recording: { durationMs: 4200, bytes: 1_658_880, mimeType: 'video/webm;codecs=vp9' },
+    })
+    expect(result.ok).toBe(true)
+    const text = result.ok ? result.text : ''
+    expect(text).toContain('Browser feedback context (v1).')
+    expect(text).toContain(
+      'Recording: screen recording of the current page attached (0:04, video/webm, 1.6 MB).',
+    )
+    expect(text).toContain('Page: Checkout')
+    expect(text).not.toContain('Screenshot: attached')
+    expect(formatRecordingDuration(0)).toBe('0:00')
+    expect(formatRecordingDuration(61_900)).toBe('1:01')
+  })
+
+  it('rejects malformed recording metadata', () => {
+    expect(
+      formatFeedbackContext({
+        items: [],
+        instruction: '',
+        visualAnnotationCount: 0,
+        currentPageUrl: pageUrl,
+        pageTitle: 'Checkout',
+        screenshotIncluded: false,
+        recording: { durationMs: Number.NaN, bytes: 10, mimeType: 'video/webm' },
+      }),
+    ).toEqual({ ok: false, reason: 'context-too-large' })
+    expect(
+      formatFeedbackContext({
+        items: [],
+        instruction: '',
+        visualAnnotationCount: 0,
+        currentPageUrl: pageUrl,
+        pageTitle: 'Checkout',
+        screenshotIncluded: false,
+        recording: { durationMs: 1000, bytes: -1, mimeType: 'video/webm' },
       }),
     ).toEqual({ ok: false, reason: 'context-too-large' })
   })

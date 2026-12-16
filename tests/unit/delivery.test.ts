@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { LIMITS, type PendingSelection } from '../../src/shared/contract'
-import type { FileUploadService, InputActions, SessionFace } from '../../src/client/dsh-types'
+import type {
+  FileUploadResult,
+  FileUploadService,
+  InputActions,
+  SessionFace,
+} from '../../src/client/dsh-types'
 import { addToPrompt, blobFromPngDataUrl, buildQuoteSummary, sendToSession } from '../../src/client/delivery'
 
 const pageUrl = 'https://shop.example/checkout?user=alice&token=secret'
@@ -56,7 +61,11 @@ function session(result: { ok: boolean } = { ok: true }) {
 
 function fileUpload(result: unknown = { ok: true, value: { receiptId: 'receipt-1' } }) {
   const uploadImage = vi.fn(async (..._args: unknown[]) => result)
-  return { uploadImage, value: { uploadImage } as unknown as FileUploadService }
+  const upload = vi.fn(async (..._args: unknown[]): Promise<FileUploadResult> => ({
+    ok: true,
+    value: { receiptId: 'recording-receipt-1' },
+  }))
+  return { uploadImage, upload, value: { uploadImage, upload } as unknown as FileUploadService }
 }
 
 describe('buildQuoteSummary', () => {
@@ -407,6 +416,150 @@ describe('sendToSession', () => {
         fileUpload: upload.value,
       }),
     ).toEqual({ ok: false, reason: 'context-too-large' })
+    expect(fakeSession.prompt).not.toHaveBeenCalled()
+  })
+
+  it('uploads a screen recording as a file and describes it in the feedback context', async () => {
+    const fakeSession = session({ ok: true })
+    const upload = fileUpload()
+    const captureScreenshot = vi.fn(async () => new Blob())
+    const blob = new Blob(['webm-bytes'], { type: 'video/webm' })
+    const result = await sendToSession({
+      ...base,
+      items: [],
+      pageTitle: 'Example Store - Checkout',
+      instruction: 'Watch this interaction.',
+      includeScreenshot: false,
+      recording: {
+        blob,
+        name: 'browser-recording.webm',
+        durationMs: 4200,
+        mimeType: 'video/webm',
+      },
+      session: fakeSession.value,
+      fileUpload: upload.value,
+      captureScreenshot,
+    })
+    expect(result).toEqual({ ok: true })
+    expect(captureScreenshot).not.toHaveBeenCalled()
+    expect(upload.uploadImage).not.toHaveBeenCalled()
+    expect(upload.upload).toHaveBeenCalledTimes(1)
+    expect(upload.upload.mock.calls[0]?.[0]).toBe('s-1')
+    expect(upload.upload.mock.calls[0]?.[1]).toBe(blob)
+    expect(upload.upload.mock.calls[0]?.[2]).toBe('browser-recording.webm')
+    const [content] = fakeSession.prompt.mock.calls[0] as [
+      Array<{ type: string; receiptId?: string; text?: string }>,
+    ]
+    expect(content).toHaveLength(2)
+    expect(content[0]).toEqual({ type: 'file', receiptId: 'recording-receipt-1' })
+    const text = content[1]?.text ?? ''
+    expect(text).toContain('Browser feedback context (v1).')
+    expect(text).toContain('User instruction:\nWatch this interaction.')
+    expect(text).toContain('Recording: screen recording of the current page attached (0:04, video/webm, 10 B).')
+    expect(text).toContain('Page: Example Store - Checkout')
+    expect(text).not.toContain('Screenshot: attached')
+  })
+
+  it('sends an explicit screenshot without annotations or a prompt', async () => {
+    const fakeSession = session({ ok: true })
+    const upload = fileUpload()
+    const captureScreenshot = vi.fn(async () => new Blob(['png'], { type: 'image/png' }))
+    const result = await sendToSession({
+      ...base,
+      items: [],
+      pageTitle: 'Example Store - Checkout',
+      instruction: '',
+      includeScreenshot: true,
+      explicitScreenshot: true,
+      session: fakeSession.value,
+      fileUpload: upload.value,
+      captureScreenshot,
+    })
+    expect(result).toEqual({ ok: true })
+    expect(captureScreenshot).toHaveBeenCalledTimes(1)
+    expect(upload.uploadImage).toHaveBeenCalledTimes(1)
+    const [content] = fakeSession.prompt.mock.calls[0] as [
+      Array<{ type: string; receiptId?: string; text?: string }>,
+    ]
+    expect(content).toHaveLength(2)
+    expect(content[0]).toEqual({ type: 'file', receiptId: 'receipt-1' })
+    const text = content[1]?.text ?? ''
+    expect(text).toContain('Browser feedback context (v1).')
+    expect(text).toContain('Screenshot: attached for the current page (https://shop.example/checkout?user=redacted&token=redacted).')
+    expect(text).toContain('Page: Example Store - Checkout')
+    expect(text).not.toContain('User instruction:')
+  })
+
+  it('attaches a screenshot and a recording together in a stable order', async () => {
+    const fakeSession = session({ ok: true })
+    const upload = fileUpload()
+    const captureScreenshot = vi.fn(async () => new Blob(['png'], { type: 'image/png' }))
+    const result = await sendToSession({
+      ...base,
+      items: [],
+      instruction: 'Watch and check this.',
+      includeScreenshot: true,
+      explicitScreenshot: true,
+      recording: {
+        blob: new Blob(['webm-bytes'], { type: 'video/webm' }),
+        durationMs: 2000,
+        mimeType: 'video/webm',
+      },
+      session: fakeSession.value,
+      fileUpload: upload.value,
+      captureScreenshot,
+    })
+    expect(result).toEqual({ ok: true })
+    const [content] = fakeSession.prompt.mock.calls[0] as [
+      Array<{ type: string; receiptId?: string; text?: string }>,
+    ]
+    expect(content).toHaveLength(3)
+    expect(content[0]).toEqual({ type: 'file', receiptId: 'receipt-1' })
+    expect(content[1]).toEqual({ type: 'file', receiptId: 'recording-receipt-1' })
+    expect(content[2]?.type).toBe('text')
+    expect(content[2]?.text).toContain('Screenshot: attached for the current page')
+    expect(content[2]?.text).toContain('Recording: screen recording of the current page attached (0:02, video/webm, 10 B).')
+  })
+
+  it('keeps media on a recording upload failure and does not prompt', async () => {
+    const fakeSession = session({ ok: true })
+    const upload = fileUpload()
+    upload.upload.mockResolvedValueOnce({ ok: false })
+    const result = await sendToSession({
+      ...base,
+      items: [],
+      instruction: 'Watch this.',
+      includeScreenshot: false,
+      recording: {
+        blob: new Blob(['webm-bytes'], { type: 'video/webm' }),
+        durationMs: 1000,
+        mimeType: 'video/webm',
+      },
+      session: fakeSession.value,
+      fileUpload: upload.value,
+    })
+    expect(result).toEqual({ ok: false, reason: 'recording-upload-failed' })
+    expect(upload.upload).toHaveBeenCalledTimes(1)
+    expect(fakeSession.prompt).not.toHaveBeenCalled()
+  })
+
+  it('reports recording upload failure when generic file upload is unavailable', async () => {
+    const fakeSession = session({ ok: true })
+    const onlyImages = { uploadImage: vi.fn(async () => ({ ok: true, value: { receiptId: 'receipt-1' } })) }
+    const result = await sendToSession({
+      ...base,
+      items: [],
+      instruction: 'Watch this.',
+      includeScreenshot: false,
+      recording: {
+        blob: new Blob(['webm-bytes'], { type: 'video/webm' }),
+        durationMs: 1000,
+        mimeType: 'video/webm',
+      },
+      session: fakeSession.value,
+      fileUpload: onlyImages as unknown as FileUploadService,
+    })
+    expect(result).toEqual({ ok: false, reason: 'recording-upload-failed' })
     expect(fakeSession.prompt).not.toHaveBeenCalled()
   })
 })

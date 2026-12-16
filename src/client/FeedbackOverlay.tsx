@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { LIMITS } from '../shared/contract'
+import { formatRecordingDuration } from '../shared/format'
 import type { Translate } from './dsh-types'
 
 export type FeedbackTool = 'pointer' | 'pen' | 'rect' | 'text'
@@ -26,10 +27,17 @@ export interface FeedbackOverlayProps {
   working: boolean
   agentPickActive: boolean
   hasAnnotations: boolean
+  screenshotReady: boolean
+  recording: boolean
+  recordingMs: number
+  recordingReady: boolean
+  mediaBusy: boolean
   t: Translate
   onTool(tool: FeedbackTool): void
   onPromptChange(value: string): void
   onCommitPrompt(): void
+  onScreenshot(): void
+  onToggleRecording(): void
   onClear(): void
   onSend(): void
   onClose(): void
@@ -139,6 +147,42 @@ function IconCheck({ size }: IconProps): React.ReactElement {
   )
 }
 
+function IconCamera({ size }: IconProps): React.ReactElement {
+  return (
+    <Svg size={size}>
+      <path
+        d="M3.3 7.1h2.5l1.2-1.8h6l1.2 1.8h2.5v8.2H3.3z"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+      <circle cx="10" cy="11.2" r="2.5" stroke="currentColor" strokeWidth="1.5" />
+    </Svg>
+  )
+}
+
+function IconVideo({ size }: IconProps): React.ReactElement {
+  return (
+    <Svg size={size}>
+      <rect x="3.2" y="6" width="9.6" height="8" rx="1.8" stroke="currentColor" strokeWidth="1.5" />
+      <path
+        d="m12.8 9.2 4-2.2v6l-4-2.2z"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  )
+}
+
+function IconStop({ size }: IconProps): React.ReactElement {
+  return (
+    <Svg size={size}>
+      <rect x="6" y="6" width="8" height="8" rx="1.5" fill="currentColor" />
+    </Svg>
+  )
+}
+
 const TOOLS: Array<{ id: FeedbackTool; label: string; icon: (props: IconProps) => React.ReactElement }> = [
   { id: 'pointer', label: 'feedback.pointer', icon: IconPointer },
   { id: 'pen', label: 'feedback.pen', icon: IconPen },
@@ -179,16 +223,24 @@ export function FeedbackOverlay({
   working,
   agentPickActive,
   hasAnnotations,
+  screenshotReady,
+  recording,
+  recordingMs,
+  recordingReady,
+  mediaBusy,
   t,
   onTool,
   onPromptChange,
   onCommitPrompt,
+  onScreenshot,
+  onToggleRecording,
   onClear,
   onSend,
   onClose,
 }: FeedbackOverlayProps): React.ReactElement {
   const inputRef = React.useRef<HTMLTextAreaElement | null>(null)
   const locked = working || agentPickActive
+  const recordLabel = recording ? t('feedback.stopRecording') : t('feedback.record')
   const statusClass =
     status?.tone === 'error'
       ? 'dsh-browser-annotator-feedback-status dsh-browser-annotator-feedback-status--error'
@@ -267,7 +319,28 @@ export function FeedbackOverlay({
               <IconCheck size={17} />
             </button>
           </div>
-          {status !== null ? (
+          {recording ? (
+            <div
+              className="dsh-browser-annotator-feedback-recording"
+              role="group"
+              aria-label={t('feedback.recording')}
+            >
+              <span className="dsh-browser-annotator-feedback-recording__dot" aria-hidden="true" />
+              <span className="dsh-browser-annotator-feedback-recording__label">
+                {t('feedback.recordingStatus', { time: formatRecordingDuration(recordingMs) })}
+              </span>
+              <button
+                type="button"
+                className="dsh-browser-annotator-feedback-recording__stop"
+                aria-label={t('feedback.stop')}
+                title={t('feedback.stopRecording')}
+                disabled={mediaBusy}
+                onClick={onToggleRecording}
+              >
+                {t('feedback.stop')}
+              </button>
+            </div>
+          ) : status !== null ? (
             <div className={statusClass} role="status" aria-live="polite">
               {status.text}
             </div>
@@ -292,6 +365,32 @@ export function FeedbackOverlay({
             <button
               type="button"
               className="dsh-browser-annotator-feedback-tool"
+              data-active={screenshotReady}
+              aria-label={t('feedback.screenshot')}
+              aria-pressed={screenshotReady}
+              title={t('feedback.screenshotHint')}
+              disabled={locked || mediaBusy || recording}
+              onClick={onScreenshot}
+            >
+              <IconCamera size={18} />
+            </button>
+            <button
+              type="button"
+              className="dsh-browser-annotator-feedback-tool dsh-browser-annotator-feedback-record"
+              data-active={recording}
+              data-ready={recordingReady}
+              aria-label={recordLabel}
+              aria-pressed={recording}
+              title={recording ? recordLabel : t('feedback.recordHint')}
+              disabled={locked || mediaBusy}
+              onClick={onToggleRecording}
+            >
+              {recording ? <IconStop size={18} /> : <IconVideo size={18} />}
+            </button>
+            <span className="dsh-browser-annotator-feedback-divider" aria-hidden="true" />
+            <button
+              type="button"
+              className="dsh-browser-annotator-feedback-tool"
               aria-label={t('feedback.trash')}
               title={t('feedback.trash')}
               disabled={locked || !hasAnnotations}
@@ -303,7 +402,7 @@ export function FeedbackOverlay({
               type="button"
               className="dsh-browser-annotator-feedback-send"
               aria-label="Send feedback"
-              disabled={working}
+              disabled={working || mediaBusy}
               onClick={onSend}
             >
               {working ? t('feedback.sending') : t('feedback.send')}

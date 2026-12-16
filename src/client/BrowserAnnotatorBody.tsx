@@ -11,6 +11,7 @@ import {
 import { redactSecrets } from '../shared/redact'
 import { redactUrlForContext } from '../shared/url'
 import { parseAgentDrain } from '../shared/validate'
+import { formatRecordingDuration } from '../shared/format'
 import {
   parseAgentRunResult,
   type AgentRunCommand,
@@ -40,6 +41,12 @@ import {
   sendToSession,
   type SendFailure,
 } from './delivery'
+import {
+  MAX_RECORDING_MS,
+  startScreenRecording,
+  type ScreenRecordingClip,
+  type ScreenRecordingSession,
+} from './screen-recorder'
 import {
   addSelection,
   clearBatch,
@@ -136,6 +143,18 @@ async function readVisualCount(view: WebviewElement): Promise<number> {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : 0
 }
 
+async function captureViewportScreenshot(view: WebviewElement): Promise<Blob | null> {
+  try {
+    const image = await view.capturePage()
+    const dataUrl =
+      image !== null && image !== undefined && typeof image.toDataURL === 'function' ? image.toDataURL() : ''
+    if (typeof dataUrl !== 'string' || dataUrl === '') return null
+    return blobFromPngDataUrl(dataUrl)
+  } catch {
+    return null
+  }
+}
+
 async function executeWithTimeout(
   view: WebviewElement,
   code: string,
@@ -203,6 +222,7 @@ function sendFailureText(reason: SendFailure, t: Translate): string {
   if (reason === 'session-unavailable') return t('send.sessionUnavailable')
   if (reason === 'capture-failed') return t('send.captureFailed')
   if (reason === 'upload-failed') return t('send.uploadFailed')
+  if (reason === 'recording-upload-failed') return t('send.recordingUploadFailed')
   return t('send.sendFailed')
 }
 
@@ -241,6 +261,11 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
   const [feedbackPrompt, setFeedbackPrompt] = React.useState('')
   const [status, setStatus] = React.useState<FeedbackStatus | null>(null)
   const [visualCount, setVisualCount] = React.useState(0)
+  const [screenshotClip, setScreenshotClip] = React.useState<Blob | null>(null)
+  const [recordingClip, setRecordingClip] = React.useState<ScreenRecordingClip | null>(null)
+  const [recording, setRecording] = React.useState(false)
+  const [recordingElapsedMs, setRecordingElapsedMs] = React.useState(0)
+  const [mediaBusy, setMediaBusy] = React.useState(false)
   const [working, setWorking] = React.useState(false)
   const [agentPickActive, setAgentPickActive] = React.useState(false)
   const [restoreTarget, setRestoreTarget] = React.useState<BrowserCheckpoint | null>(() =>
@@ -263,6 +288,13 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
   const feedbackToolRef = React.useRef<FeedbackTool>(feedbackTool)
   const feedbackPromptRef = React.useRef(feedbackPrompt)
   const visualCountRef = React.useRef(visualCount)
+  const screenshotClipRef = React.useRef<Blob | null>(screenshotClip)
+  const recordingClipRef = React.useRef<ScreenRecordingClip | null>(recordingClip)
+  const recordingRef = React.useRef(recording)
+  const mediaBusyRef = React.useRef(mediaBusy)
+  const recordingStartedAtRef = React.useRef(0)
+  const recordingTimerRef = React.useRef<number | undefined>(undefined)
+  const recorderRef = React.useRef<ScreenRecordingSession | null>(null)
   const keepFeedbackOpenRef = React.useRef(false)
   const batchRef = React.useRef(batch)
   const guestRef = React.useRef<GuestState>(guest)
@@ -285,6 +317,10 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
   feedbackToolRef.current = feedbackTool
   feedbackPromptRef.current = feedbackPrompt
   visualCountRef.current = visualCount
+  screenshotClipRef.current = screenshotClip
+  recordingClipRef.current = recordingClip
+  recordingRef.current = recording
+  mediaBusyRef.current = mediaBusy
   batchRef.current = batch
   guestRef.current = guest
   tabVisibleRef.current = tab.visible !== false
@@ -320,11 +356,27 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     )
   }, [appOrigin])
 
+  const cancelRecording = React.useCallback((): void => {
+    if (recordingTimerRef.current !== undefined) {
+      window.clearTimeout(recordingTimerRef.current)
+      recordingTimerRef.current = undefined
+    }
+    const session = recorderRef.current
+    recorderRef.current = null
+    if (session !== null) session.cancel()
+    if (recordingRef.current) {
+      recordingRef.current = false
+      setRecording(false)
+      setRecordingElapsedMs(0)
+    }
+  }, [])
+
   const closeFeedback = React.useCallback(
     (cancelInteractive = true): void => {
       if (cancelInteractive && interactiveRef.current !== null) {
         commandHandlerRef.current?.cancelPending('cancelled')
       }
+      cancelRecording()
       if (pageToolRef.current !== null) applyPageTool(null)
       if (feedbackOpenRef.current) {
         feedbackOpenRef.current = false
@@ -332,8 +384,17 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       }
       setStatus(null)
     },
-    [applyPageTool],
+    [applyPageTool, cancelRecording],
   )
+
+  const clearMedia = React.useCallback((): void => {
+    cancelRecording()
+    screenshotClipRef.current = null
+    recordingClipRef.current = null
+    setScreenshotClip(null)
+    setRecordingClip(null)
+    setRecordingElapsedMs(0)
+  }, [cancelRecording])
 
   const openFeedback = React.useCallback((): void => {
     if (!canAnnotateNow()) return
@@ -387,6 +448,30 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     }
   }, [sessionId, tab.id])
 
+  React.useEffect(() => {
+    if (!recording) return undefined
+    const update = (): void => {
+      setRecordingElapsedMs(
+        Math.min(MAX_RECORDING_MS, Math.max(0, Date.now() - recordingStartedAtRef.current)),
+      )
+    }
+    update()
+    const timer = window.setInterval(update, 250)
+    return () => window.clearInterval(timer)
+  }, [recording])
+
+  React.useEffect(
+    () => () => {
+      if (recordingTimerRef.current !== undefined) {
+        window.clearTimeout(recordingTimerRef.current)
+        recordingTimerRef.current = undefined
+      }
+      recorderRef.current?.cancel()
+      recorderRef.current = null
+    },
+    [],
+  )
+
   React.useLayoutEffect(() => {
     const host = hostRef.current
     if (host === null) return undefined
@@ -432,6 +517,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       cancelled = true
       attemptInFlight = null
       commandHandlerRef.current?.cancelPending('cancelled')
+      clearMedia()
       if (session !== null) void session.dispose()
       if (view !== null) {
         try {
@@ -585,6 +671,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
         setFeedbackOpen(false)
       }
       setStatus(null)
+      clearMedia()
       if (resetVisual) applyVisualCount(0)
     }
 
@@ -753,6 +840,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
               setPageTool(null)
             }
             applyVisualCount(0)
+            clearMedia()
             loadErrorRef.current = tRef.current('browser.loadFailed')
             setLoadError(loadErrorRef.current)
             loadingRef.current = false
@@ -777,6 +865,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
             setPageTool(null)
           }
           applyVisualCount(0)
+          clearMedia()
           setGuest('failed')
           setGuestError(tRef.current('browser.guestFailed'))
           loadingRef.current = false
@@ -1308,7 +1397,12 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     agentReady &&
     currentUrl !== '' &&
     parseBrowserAddress(currentUrl, window.location.origin).ok
-  const hasAnnotations = visualCount > 0 || batch.items.length > 0
+  const hasAnnotations =
+    visualCount > 0 ||
+    batch.items.length > 0 ||
+    screenshotClip !== null ||
+    recordingClip !== null ||
+    recording
 
   const toggleFeedback = (): void => {
     if (working) return
@@ -1335,8 +1429,123 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     setStatus({ text: tRef.current('feedback.promptSaved'), tone: 'info' })
   }
 
+  const handleCaptureScreenshot = async (): Promise<void> => {
+    if (working || interactiveRef.current !== null || mediaBusyRef.current || recordingRef.current) return
+    const view = webviewRef.current
+    if (view === null) {
+      setStatus({ text: tRef.current('feedback.screenshotFailed'), tone: 'error' })
+      return
+    }
+    const pageUrl = currentUrlRef.current
+    mediaBusyRef.current = true
+    setMediaBusy(true)
+    try {
+      const blob = await captureViewportScreenshot(view)
+      if (currentUrlRef.current !== pageUrl || !feedbackOpenRef.current) return
+      if (blob === null) {
+        setStatus({ text: tRef.current('feedback.screenshotFailed'), tone: 'error' })
+        return
+      }
+      screenshotClipRef.current = blob
+      setScreenshotClip(blob)
+      setStatus({ text: tRef.current('feedback.screenshotSaved'), tone: 'success' })
+    } finally {
+      mediaBusyRef.current = false
+      setMediaBusy(false)
+    }
+  }
+
+  const finishRecording = React.useCallback(async (announce = true): Promise<ScreenRecordingClip | null> => {
+    if (recordingTimerRef.current !== undefined) {
+      window.clearTimeout(recordingTimerRef.current)
+      recordingTimerRef.current = undefined
+    }
+    const session = recorderRef.current
+    if (session === null) return null
+    recorderRef.current = null
+    recordingRef.current = false
+    setRecording(false)
+    setRecordingElapsedMs(0)
+    mediaBusyRef.current = true
+    setMediaBusy(true)
+    try {
+      const clip = await session.stop()
+      if (clip === null) {
+        if (announce) setStatus({ text: tRef.current('feedback.recordingEmpty'), tone: 'error' })
+        return null
+      }
+      recordingClipRef.current = clip
+      setRecordingClip(clip)
+      if (announce) {
+        setStatus({
+          text: tRef.current('feedback.recordingSaved', {
+            time: formatRecordingDuration(clip.durationMs),
+          }),
+          tone: 'success',
+        })
+      }
+      return clip
+    } catch {
+      if (announce) setStatus({ text: tRef.current('feedback.recordingEmpty'), tone: 'error' })
+      return null
+    } finally {
+      mediaBusyRef.current = false
+      setMediaBusy(false)
+    }
+  }, [])
+
+  const startRecording = async (): Promise<void> => {
+    if (
+      working ||
+      interactiveRef.current !== null ||
+      mediaBusyRef.current ||
+      recordingRef.current ||
+      !feedbackOpenRef.current
+    ) {
+      return
+    }
+    const view = webviewRef.current
+    if (view === null) {
+      setStatus({ text: tRef.current('feedback.recordingFailed'), tone: 'error' })
+      return
+    }
+    const pageUrl = currentUrlRef.current
+    mediaBusyRef.current = true
+    setMediaBusy(true)
+    try {
+      const session = await startScreenRecording(view)
+      if (!feedbackOpenRef.current || currentUrlRef.current !== pageUrl) {
+        session.cancel()
+        return
+      }
+      recorderRef.current = session
+      recordingStartedAtRef.current = Date.now()
+      recordingRef.current = true
+      recordingClipRef.current = null
+      setRecordingClip(null)
+      setRecordingElapsedMs(0)
+      setRecording(true)
+      setStatus(null)
+      recordingTimerRef.current = window.setTimeout(() => {
+        void finishRecording()
+      }, MAX_RECORDING_MS)
+    } catch {
+      setStatus({ text: tRef.current('feedback.recordingFailed'), tone: 'error' })
+    } finally {
+      mediaBusyRef.current = false
+      setMediaBusy(false)
+    }
+  }
+
+  const handleToggleRecording = (): void => {
+    if (working || interactiveRef.current !== null || mediaBusyRef.current) return
+    if (recordingRef.current) void finishRecording()
+    else void startRecording()
+  }
+
   const handleClearAnnotations = async (): Promise<void> => {
-    if (working || interactiveRef.current !== null) return
+    if (working || interactiveRef.current !== null || mediaBusyRef.current) return
+    clearMedia()
     const view = webviewRef.current
     if (view !== null && agentReadyRef.current) await runAgentCommand(view, AGENT_CLEAR_VISUAL)
     applyVisualCount(0)
@@ -1352,7 +1561,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
   }
 
   const handleSendFeedback = async (): Promise<void> => {
-    if (working) return
+    if (working || mediaBusyRef.current) return
     if (interactiveRef.current !== null) {
       keepFeedbackOpenRef.current = true
       commandHandlerRef.current?.cancelPending('cancelled')
@@ -1362,6 +1571,13 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     setStatus(null)
     const toolBeforeSend = pageToolRef.current
     try {
+      if (recordingRef.current) {
+        const stopped = await finishRecording(false)
+        if (stopped === null) {
+          setStatus({ text: tRef.current('feedback.recordingEmpty'), tone: 'error' })
+          return
+        }
+      }
       const view = webviewRef.current
       const pageUrl = currentUrlRef.current
       const pageTitleNow = pageTitleRef.current
@@ -1370,13 +1586,23 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       let marks = visualCountRef.current
       if (view !== null && agentReadyRef.current) marks = await readVisualCount(view)
       applyVisualCount(marks)
-      if (instruction === '' && items.length === 0 && marks === 0) {
+      const screenshotNow = screenshotClipRef.current
+      const recordingNow = recordingClipRef.current
+      if (
+        instruction === '' &&
+        items.length === 0 &&
+        marks === 0 &&
+        screenshotNow === null &&
+        recordingNow === null
+      ) {
         setStatus({ text: tRef.current('feedback.empty'), tone: 'error' })
         return
       }
-      const needsScreenshot = items.length > 0 || marks > 0
+      const needsLiveScreenshot = items.length > 0 || marks > 0
+      const explicitScreenshot = screenshotNow !== null
+      const needsScreenshot = needsLiveScreenshot || explicitScreenshot
       if (toolBeforeSend !== null) applyPageTool(null)
-      if (needsScreenshot && view !== null && agentReadyRef.current) {
+      if (needsLiveScreenshot && view !== null && agentReadyRef.current) {
         await runAgentCommand(view, AGENT_SET_MARKS(marksForUrl(batchRef.current, pageUrl)))
         await delay(70)
       }
@@ -1390,22 +1616,25 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
         session: sessions.binding(sessionId)?.session,
         fileUpload,
         includeScreenshot: needsScreenshot,
+        explicitScreenshot,
         captureScreenshot: needsScreenshot
           ? async (): Promise<Blob | undefined> => {
-              if (view === null) return undefined
-              try {
-                const image = await view.capturePage()
-                const dataUrl =
-                  image !== null && image !== undefined && typeof image.toDataURL === 'function'
-                    ? image.toDataURL()
-                    : ''
-                if (typeof dataUrl !== 'string' || dataUrl === '') return undefined
-                return blobFromPngDataUrl(dataUrl)
-              } catch {
-                return undefined
+              if (needsLiveScreenshot) {
+                if (view === null) return undefined
+                return (await captureViewportScreenshot(view)) ?? undefined
               }
+              return screenshotNow ?? undefined
             }
           : undefined,
+        recording:
+          recordingNow === null
+            ? undefined
+            : {
+                blob: recordingNow.blob,
+                name: 'browser-recording.webm',
+                durationMs: recordingNow.durationMs,
+                mimeType: recordingNow.mimeType,
+              },
         signal: tab.signal,
       })
       if (result.ok) {
@@ -1415,6 +1644,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
         feedbackPromptRef.current = ''
         setFeedbackPrompt('')
         applyVisualCount(0)
+        clearMedia()
         if (view !== null && agentReadyRef.current) {
           await runAgentCommand(view, AGENT_CLEAR_VISUAL)
           await runAgentCommand(view, AGENT_SET_MARKS([]))
@@ -1596,6 +1826,9 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       data-feedback-tool={feedbackTool}
       data-selection-count={batch.items.length}
       data-visual-count={visualCount}
+      data-screenshot-ready={screenshotClip !== null}
+      data-recording={recording}
+      data-recording-ready={recordingClip !== null}
       onPointerDown={() => props.bridge?.markTabActive(sessionId, tab.id)}
       onFocus={() => props.bridge?.markTabActive(sessionId, tab.id)}
     >
@@ -1705,10 +1938,19 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
           working={working}
           agentPickActive={agentPickActive}
           hasAnnotations={hasAnnotations}
+          screenshotReady={screenshotClip !== null}
+          recording={recording}
+          recordingMs={recordingElapsedMs}
+          recordingReady={recordingClip !== null}
+          mediaBusy={mediaBusy}
           t={t}
           onTool={selectFeedbackTool}
           onPromptChange={handlePromptChange}
           onCommitPrompt={handleCommitPrompt}
+          onScreenshot={() => {
+            void handleCaptureScreenshot()
+          }}
+          onToggleRecording={handleToggleRecording}
           onClear={() => {
             void handleClearAnnotations()
           }}

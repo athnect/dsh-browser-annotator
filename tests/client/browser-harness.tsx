@@ -7,6 +7,7 @@ import type {
   BrowserBridgeHandle,
   BrowserTabProps,
   FileUploadService,
+  FileUploadResult,
   ImageUploadResult,
   InputActions,
   QuoteSummary,
@@ -86,7 +87,7 @@ export interface BrowserHarness {
   abortController: AbortController
   inputActions: InputActions & { insertQuote: ReturnType<typeof vi.fn> }
   sessionPrompt: ReturnType<typeof vi.fn>
-  fileUpload: { uploadImage: ReturnType<typeof vi.fn> }
+  fileUpload: { uploadImage: ReturnType<typeof vi.fn>; upload: ReturnType<typeof vi.fn> }
   openTab: ReturnType<typeof vi.fn>
   close: ReturnType<typeof vi.fn>
   bindCommands: ReturnType<typeof vi.fn>
@@ -375,7 +376,11 @@ export function createBrowserHarness(options: BrowserHarnessOptions = {}): Brows
     async (): Promise<ImageUploadResult> =>
       options.uploadResult ?? { ok: true, value: { receiptId: 'receipt-1' } },
   )
-  const fileUpload = { uploadImage }
+  const upload = vi.fn(async (): Promise<FileUploadResult> => ({
+    ok: true,
+    value: { receiptId: 'recording-receipt-1' },
+  }))
+  const fileUpload = { uploadImage, upload }
   const t = createTranslate()
   const useTabInfo: UseTabInfo = () => ({ tab })
   const useWorkspaces: UseWorkspaces = (selector) => {

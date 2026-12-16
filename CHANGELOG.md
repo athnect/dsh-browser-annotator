@@ -6,20 +6,23 @@ All notable changes to Browser Annotator are recorded here. The project follows 
 
 ### Added
 
-- Floating feedback overlay inside the built-in Browser page: a circular pointer toggle beside **Go** in the URL bar row, a **Tell the agent what to change** prompt bubble with save/checkmark, and a bottom pill toolbar with pointer, pen, rectangle, text, trash, **Send**, and close.
+- Floating feedback overlay inside the built-in Browser page: a circular pointer toggle beside **Go** in the URL bar row, a **Tell the agent what to change** prompt bubble with save/checkmark, and a bottom pill toolbar with pointer, pen, rectangle, text, screenshot, recording, trash, **Send**, and close.
 - Pointer mode selects an element on click or a region on drag; pen draws freehand strokes; rectangle draws a box; text places a bounded label. Drawn marks render in the existing closed-shadow page overlay and are included in the viewport screenshot.
 - **Send** shares the user instruction, one annotated viewport screenshot when there are pointer selections or drawn marks, and structured selection context in a single session message. Prompt-only sends are plain text with no capture or upload. Successful sends clear the instruction, marks, and pending batch; failures keep them.
 - Page agent API version 3: `arm` accepts pen/rectangle/text tools; `clearVisual()` and `visualCount()` manage drawn marks; `PageEvent` adds a bounded `{ type: "visual", count }` event. New limits: 24 visual marks, 400 points per stroke, 120 characters per text label, 2,000 characters per prompt.
 - Feedback context formatting (`Browser feedback context (v1).`) with user instruction, redacted page context, visual mark count, and structured selection blocks.
-- Unit, component, and Playwright coverage for the overlay controls, prompt save/send, visual marks and caps, text editing/cancel, pointer drag regions, feedback formatting/delivery, and legacy tool flows.
+- **Screenshot option:** a camera button captures the current page viewport as PNG without annotations, stages it, and attaches it on **Send**. A staged screenshot is cleared by **Trash**, a successful send, navigation, or failure events; annotations added later cause **Send** to capture a fresh annotated screenshot.
+- **Recording option:** a video button records only the Browser page viewport by capturing frames at 4 fps into a WebM (VP9/VP8, up to 30 seconds, up to 1280px wide, no audio). A red recording pill shows elapsed time and **Stop**; the toolbar button becomes a red stop control. A captured clip is staged and attached as a generic session file on **Send**, appearing after any screenshot file and before the text context. Closing the overlay, hiding the tab, navigating, a crash, or an agent command cancels an active recording; **Send** stops and includes it.
+- Screenshot and recording metadata are added to the feedback context (`Screenshot:` / `Recording: … (0:04, video/webm, 1.6 MB).`). Upload failures keep the staged media for retry; a recording upload failure reports `recording-upload-failed`.
+- Unit, component, and Playwright coverage for the overlay controls, prompt save/send, visual marks and caps, text editing/cancel, pointer drag regions, explicit screenshot flows, recording start/stop/send/cancel/retry, feedback formatting/delivery, and legacy tool flows.
 
 ### Changed
 
 - The manual annotation row, collapsible selection panel, per-selection comments UI, **Add to prompt**, **Send now**, and **Include screenshot** checkbox are replaced by the overlay. Agent tools still share the pending selection batch and render pins for it.
-- Screenshots are included whenever **Send** carries a pointer selection or drawn mark; prompt-only feedback skips the screenshot. No screenshot is ever captured by an agent tool.
-- Pointer mode stays armed for repeated selections; `Escape` cancels an in-progress drag or text edit first, then exits feedback mode. Closing the overlay keeps marks and prompt until **Trash** or **Send**.
+- Screenshots are included whenever **Send** carries a pointer selection or drawn mark, or when the camera button staged one; prompt-only feedback skips the screenshot. No screenshot is ever captured by an agent tool.
+- Pointer mode stays armed for repeated selections; `Escape` cancels an in-progress drag or text edit first, then exits feedback mode. Closing the overlay keeps marks, prompt, and staged media until **Trash** or **Send**; an active recording is cancelled instead of continuing invisibly.
 - Agent tool commands close the overlay before executing; interactive `browser_annotate` opens it in pointer mode with tools locked, then closes it on completion, cancellation, timeout, hide, or crash.
-- Full navigation closes the overlay, resets drawn marks, and keeps the structured batch; in-page navigation keeps the page agent ready while closing the overlay.
+- Full navigation closes the overlay, resets drawn marks and staged media, and keeps the structured batch; in-page navigation keeps the page agent ready while closing the overlay and clearing staged media.
 - The prompt bubble is host chrome and never appears in screenshots; drawn marks, selection pins, and the text-editor field live in the page overlay.
 - The arrow toggle now sits in the Browser URL bar immediately after **Go** instead of floating over the top-right of the page; the prompt bubble uses the freed page width (up to 480px).
 - The prompt is an auto-growing textarea: it wraps and grows taller as the instruction gets longer, up to 160px before scrolling internally. `Shift+Enter` inserts a newline; `Enter` still saves.
@@ -30,16 +33,17 @@ All notable changes to Browser Annotator are recorded here. The project follows 
 
 ### Security
 
-- Drawn marks and the prompt are user-only inputs. Agent tools cannot capture screenshots, send messages, clear drawn marks, or set the prompt; interactive annotate only adds one structured selection to the batch.
+- Drawn marks, the prompt, screenshots, and recordings are user-only inputs. Agent tools cannot capture screenshots or recordings, send messages, clear drawn marks or media, or set the prompt; interactive annotate only adds one structured selection to the batch.
 - The prompt is explicit user-authored text capped at 2,000 characters; page-derived selection context remains redacted, bounded, and labeled as untrusted. Visual marks stay in the browser guest and are exposed only through the user-chosen screenshot.
 - New page-agent surfaces are bounded: 24 marks, 400 stroke points, 120-character text labels, three retry attempts on the version-3 handshake, and strict page-event validation for visual counts. No new network surface or page-scripting capability is added.
-- **Send** requires a prompt, selection, or drawn mark; a visual mark count without an attached screenshot is refused before upload or prompting. Capture/upload failure keeps annotations for retry.
+- **Send** requires a prompt, selection, drawn mark, explicit screenshot, or recording; a visual mark count without an attached screenshot is refused before upload or prompting. Capture/upload failure keeps annotations and staged media for retry.
+- Recordings are page-viewport only: no microphone, desktop, other-window, or host-chrome capture. Frame production is bounded to 4 fps, a 30-second timer, a 1280px canvas width, and a 1.5 Mbps target bitrate. The recording Blob remains local until **Send**, then uploads through DSH's authenticated generic session file upload. No new network surface is added.
 
 ### Verification
 
-- **Automated (macOS 27.2.1, Node 24.15.0):** `npm run check` passes on `feat/floating-feedback-overlay`: typecheck, repository guards (99 text files), 189 Vitest unit/component tests across 24 files, 36 Playwright Chromium page-agent tests, and the build-drift check against committed `lib/` and `dist/` artifacts.
-- **Real DSH Web client with Desktop bridge test double (macOS 27.2.1):** the local build loaded in DSH 0.3.0-rc.2, won the Browser body/title slots, connected the bridge, and opened the new overlay. The DOM check confirmed the arrow toggle is inside the URL bar immediately after **Go** (and not inside the page); a 141-character instruction grew the prompt textarea from 36px to 69px and the bubble from 46px to 79px. Visual counts from page events and the active pointer tool/bottom toolbar rendered.
-- **Pending:** a real DSH Desktop Electron pass for the new overlay (opening the overlay, drawing on a live page, and sending a screenshot), and Windows/Ubuntu manual smoke. The existing Electron native-input, bridge, page-agent, and agent-tool suites remain green.
+- **Automated (macOS 27.2.1, Node 24.15.0):** `npm run check` passes on `feat/floating-feedback-overlay`: typecheck, repository guards, 204 Vitest unit/component tests across 25 files, 36 Playwright Chromium page-agent tests, and the build-drift check against committed `lib/` and `dist/` artifacts.
+- **Real DSH Web client with Desktop bridge test double (macOS 27.2.1):** the local build loaded in DSH 0.3.0-rc.2, won the Browser body/title slots, connected the bridge, and opened the new overlay. The DOM check confirmed the arrow toggle is inside the URL bar immediately after **Go** (and not inside the page); a 141-character instruction grew the prompt textarea from 36px to 69px and the bubble from 46px to 79px. The camera button staged a screenshot, the video button recorded real `capturePage()` frames through `MediaRecorder` (7 frames in 1.4s), the timer showed `Recording 0:01`, and Stop staged the clip with `Screen recording attached (0:01). Send when ready.`; no console errors.
+- **Pending:** a real DSH Desktop Electron pass for the overlay's screenshot capture, 4 fps WebM recording, direct Send upload through DSH's image and generic file services, and Windows/Ubuntu manual smoke. The recording logic ran in a real Chromium DSH Web client with a fake webview frame source; Electron's native `capturePage()` timing and the live DSH file uploads still need the on-screen Desktop Browser pass. The existing Electron native-input, bridge, page-agent, and agent-tool suites remain green.
 
 ## [0.2.0] - 2026-12-16
 

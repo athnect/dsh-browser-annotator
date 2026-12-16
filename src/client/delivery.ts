@@ -1,5 +1,9 @@
 import { LIMITS, type PendingSelection } from '../shared/contract'
-import { formatFeedbackContext, formatSelectionContext } from '../shared/format'
+import {
+  formatFeedbackContext,
+  formatSelectionContext,
+  type FeedbackRecordingInfo,
+} from '../shared/format'
 import { redactSecrets } from '../shared/redact'
 import { redactUrlForContext } from '../shared/url'
 import { COPY } from './copy'
@@ -22,6 +26,7 @@ export type SendFailure =
   | 'session-unavailable'
   | 'capture-failed'
   | 'upload-failed'
+  | 'recording-upload-failed'
   | 'send-failed'
 
 export type SendResult = { ok: true } | { ok: false; reason: SendFailure }
@@ -36,7 +41,14 @@ export interface SendToSessionOptions {
   session?: SessionFace
   fileUpload?: FileUploadService
   includeScreenshot: boolean
+  explicitScreenshot?: boolean
   captureScreenshot?: () => Promise<Blob | null | undefined>
+  recording?: {
+    blob: Blob
+    name?: string
+    durationMs: number
+    mimeType: string
+  }
   signal?: AbortSignal
 }
 
@@ -114,11 +126,22 @@ export async function sendToSession(options: SendToSessionOptions): Promise<Send
     session,
     fileUpload,
     includeScreenshot,
+    explicitScreenshot,
     captureScreenshot,
+    recording,
     signal,
   } = options
   const instruction = (rawInstruction ?? '').trim()
   const visualAnnotationCount = rawVisualCount ?? 0
+  const screenshotRequested = explicitScreenshot === true
+  const recordingSummary: FeedbackRecordingInfo | undefined =
+    recording === undefined
+      ? undefined
+      : {
+          durationMs: recording.durationMs,
+          bytes: recording.blob.size,
+          mimeType: recording.mimeType,
+        }
   if (
     !Number.isInteger(visualAnnotationCount) ||
     visualAnnotationCount < 0 ||
@@ -127,10 +150,19 @@ export async function sendToSession(options: SendToSessionOptions): Promise<Send
     return { ok: false, reason: 'context-too-large' }
   }
   if (instruction.length > LIMITS.maxFeedbackPromptLength) return { ok: false, reason: 'context-too-large' }
-  if (items.length === 0 && visualAnnotationCount === 0 && instruction === '') return { ok: false, reason: 'empty' }
-  const feedback = instruction !== '' || visualAnnotationCount > 0
+  if (
+    items.length === 0 &&
+    visualAnnotationCount === 0 &&
+    instruction === '' &&
+    !screenshotRequested &&
+    recording === undefined
+  ) {
+    return { ok: false, reason: 'empty' }
+  }
+  const feedback =
+    instruction !== '' || visualAnnotationCount > 0 || screenshotRequested || recording !== undefined
   let text: string
-  if (items.length === 0 && visualAnnotationCount === 0) {
+  if (items.length === 0 && visualAnnotationCount === 0 && !screenshotRequested && recording === undefined) {
     text = instruction
   } else {
     const formatted = feedback
@@ -141,16 +173,20 @@ export async function sendToSession(options: SendToSessionOptions): Promise<Send
           currentPageUrl,
           pageTitle: pageTitle ?? '',
           screenshotIncluded: includeScreenshot,
+          ...(recordingSummary === undefined ? {} : { recording: recordingSummary }),
         })
       : formatSelectionContext(items, { screenshotIncluded: includeScreenshot, currentPageUrl })
     if (!formatted.ok) return { ok: false, reason: 'context-too-large' }
     text = formatted.text
   }
   if (session === undefined) return { ok: false, reason: 'session-unavailable' }
-  if (visualAnnotationCount > 0 && !includeScreenshot) return { ok: false, reason: 'capture-failed' }
+  if ((visualAnnotationCount > 0 || screenshotRequested) && !includeScreenshot) {
+    return { ok: false, reason: 'capture-failed' }
+  }
 
-  let filePart: PromptContentPart | undefined
-  const attachScreenshot = includeScreenshot && (items.length > 0 || visualAnnotationCount > 0)
+  const content: PromptContentPart[] = []
+  const attachScreenshot =
+    includeScreenshot && (items.length > 0 || visualAnnotationCount > 0 || screenshotRequested)
   if (attachScreenshot) {
     if (captureScreenshot === undefined) return { ok: false, reason: 'capture-failed' }
     let blob: Blob | null | undefined
@@ -174,11 +210,39 @@ export async function sendToSession(options: SendToSessionOptions): Promise<Send
     if (!uploaded.ok || typeof uploaded.value?.receiptId !== 'string' || uploaded.value.receiptId === '') {
       return { ok: false, reason: 'upload-failed' }
     }
-    filePart = { type: 'file', receiptId: uploaded.value.receiptId }
+    content.push({ type: 'file', receiptId: uploaded.value.receiptId })
+  }
+
+  if (recording !== undefined) {
+    if (
+      fileUpload === undefined ||
+      typeof fileUpload.upload !== 'function' ||
+      typeof recording.mimeType !== 'string' ||
+      recording.mimeType === '' ||
+      !Number.isFinite(recording.durationMs) ||
+      recording.durationMs < 0 ||
+      recording.blob.size === 0
+    ) {
+      return { ok: false, reason: 'recording-upload-failed' }
+    }
+    const name = recording.name ?? 'browser-recording.webm'
+    let uploaded: Awaited<ReturnType<NonNullable<FileUploadService['upload']>>>
+    try {
+      uploaded =
+        signal === undefined
+          ? await fileUpload.upload(sessionId, recording.blob, name)
+          : await fileUpload.upload(sessionId, recording.blob, name, signal)
+    } catch {
+      return { ok: false, reason: 'recording-upload-failed' }
+    }
+    if (!uploaded.ok || typeof uploaded.value?.receiptId !== 'string' || uploaded.value.receiptId === '') {
+      return { ok: false, reason: 'recording-upload-failed' }
+    }
+    content.push({ type: 'file', receiptId: uploaded.value.receiptId })
   }
 
   const textPart: PromptContentPart = { type: 'text', text }
-  const content: PromptContentPart[] = filePart === undefined ? [textPart] : [filePart, textPart]
+  content.push(textPart)
 
   let result: { ok: boolean }
   try {
