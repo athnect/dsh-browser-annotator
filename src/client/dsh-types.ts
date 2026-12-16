@@ -1,0 +1,150 @@
+import type { ComponentType } from 'react'
+
+export type Translate = (key: string, params?: Record<string, unknown>) => string
+
+export interface QuoteSummary {
+  label: string
+  title: string
+  detail?: string
+  body: string
+}
+
+export interface InputActions {
+  insertQuote(text: string, summary?: QuoteSummary): boolean
+}
+
+export type PromptContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'file'; receiptId: string }
+
+export interface SessionFace {
+  prompt(
+    content: readonly PromptContentPart[],
+    mode: 'queue',
+    signal?: AbortSignal,
+  ): Promise<{ ok: boolean }>
+}
+
+export interface SessionBinding {
+  session: SessionFace
+}
+
+export interface SessionsService {
+  binding(sessionId: string): SessionBinding | undefined
+}
+
+export type ImageUploadResult =
+  | { ok: true; value: { receiptId: string } }
+  | { ok: false; error?: unknown }
+
+export interface FileUploadService {
+  uploadImage(
+    sessionId: string,
+    data: Blob,
+    mediaType: 'image/png',
+    name?: string,
+    signal?: AbortSignal,
+  ): Promise<ImageUploadResult>
+}
+
+export interface TabActions {
+  openTab?: (
+    kind: string,
+    options?: { params?: Record<string, unknown>; revealIfOpened?: boolean; replaceTab?: boolean },
+  ) => void
+}
+
+export interface TabInfo {
+  id: string
+  visible?: boolean
+  navigation?: { params?: Record<string, unknown> }
+  actions?: TabActions
+  signal?: AbortSignal
+}
+
+export type UseTabInfo = () => { tab: TabInfo }
+
+export interface WorkspaceSnapshot {
+  phase: string
+  items: Array<{ path: string; sessionIds: string[] }>
+}
+
+export type UseWorkspaces = (selector: (snapshot: WorkspaceSnapshot) => unknown) => unknown
+
+export interface AnnotatorTabProps {
+  sessionId: string
+  useTabInfo: UseTabInfo
+  useWorkspaces?: UseWorkspaces
+  inputActions?: InputActions
+  t: Translate
+  sessions: SessionsService
+  fileUpload: FileUploadService
+}
+
+export interface WebviewElement extends HTMLElement {
+  loadURL(url: string): Promise<void>
+  getURL(): string
+  getTitle(): string
+  isLoading(): boolean
+  canGoBack(): boolean
+  canGoForward(): boolean
+  goBack(): void
+  goForward(): void
+  reload(): void
+  executeJavaScript(code: string, userGesture?: boolean): Promise<unknown>
+  capturePage(): Promise<{ toDataURL(): string }>
+}
+
+export interface SlotRegistrationOptions {
+  name: string
+  key: string
+  locale?: string
+  inject?: () => Record<string, unknown>
+}
+
+export interface SlotRegistry {
+  inject(name: string, callback: () => unknown): unknown
+  register(options: SlotRegistrationOptions, component: ComponentType<any>): unknown
+}
+
+export interface GuideEntry {
+  id: string
+  order?: number
+  title: () => string
+  description?: () => string
+  icon?: ComponentType<any>
+  commandId?: string
+}
+
+export interface TabDefinition {
+  id: string
+  kind: string
+  multiple?: boolean
+  keepMounted?: boolean
+  title: (address?: unknown) => string
+  guide?: GuideEntry[]
+}
+
+export interface SidebarRightTabs {
+  register(definition: TabDefinition): unknown
+}
+
+export interface LocaleService {
+  bind(ns: string): Translate
+  register(ns: string, locale: string, dict: Record<string, string>): () => void
+}
+
+export interface DshClientContext {
+  locale: LocaleService
+  effect<T>(fn: () => T, label?: string): T
+  inject(names: readonly string[], callback: (deps: DshClientContext) => void): unknown
+  slots: SlotRegistry
+  sidebarRightTabs: SidebarRightTabs
+  sessions: SessionsService
+  fileUpload: FileUploadService
+}
+
+export interface DshClientPlugin {
+  inject: string[]
+  apply(ctx: DshClientContext): void
+}
