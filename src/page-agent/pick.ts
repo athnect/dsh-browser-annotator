@@ -3,16 +3,15 @@ import {
   LIMITS,
   PROTOCOL_VERSION,
   type AgentApi,
-  type ElementMetadata,
   type PageEvent,
   type PageInfo,
   type PickMode,
   type RawSelection,
   type Rect,
-  type RegionMetadata,
   type SelectionMark,
 } from '../shared/contract'
 import { Overlay } from './overlay'
+import { describeElement, describeRegion } from './snapshot'
 
 interface Point {
   x: number
@@ -82,23 +81,22 @@ function hitTest(x: number, y: number, host: HTMLElement): Element | null {
     if (inner === null || inner === element) break
     element = inner
   }
-  if (element === null || element === host || host.contains(element)) return null
+  if (element === null) return null
+  const closedHost = closedShadowHost(element)
+  if (closedHost !== null) element = closedHost
+  if (element === host || host.contains(element)) return null
   return element
 }
 
-function captureElement(element: Element): { element: ElementMetadata; label: string } {
-  const tag = (element.tagName || 'element').toLowerCase()
-  const ariaLabel = element.getAttribute('aria-label')?.trim() ?? ''
-  const text = (element.textContent ?? '').replace(/\s+/g, ' ').trim()
-  const name = (ariaLabel || text).slice(0, 120)
-  const metadata: ElementMetadata = { tag, locators: [] }
-  if (name !== '') metadata.name = name
-  const label = (name === '' ? tag : `${tag} "${name}"`).slice(0, LIMITS.maxLabelLength)
-  return { element: metadata, label }
-}
-
-function captureRegion(_rect: Rect): RegionMetadata {
-  return {}
+function closedShadowHost(element: Element): Element | null {
+  let current: Node = element
+  for (let depth = 0; depth < 16; depth += 1) {
+    const root = current.getRootNode()
+    if (!(root instanceof ShadowRoot)) return null
+    if (root.mode === 'closed') return root.host
+    current = root.host
+  }
+  return null
 }
 
 function sanitizeMarks(value: unknown): SelectionMark[] {
@@ -177,8 +175,7 @@ export function installAgent(): InternalAgentApi {
       overlay.hideHover()
       return
     }
-    const captured = captureElement(element)
-    overlay.showHover(toViewportRect(element.getBoundingClientRect()), captured.label)
+    overlay.showHover(toViewportRect(element.getBoundingClientRect()), describeElement(element).label)
   }
 
   function updateRegionPreview(): void {
@@ -220,7 +217,7 @@ export function installAgent(): InternalAgentApi {
 
   function emitElementPick(element: Element): void {
     const rect = toViewportRect(element.getBoundingClientRect())
-    const captured = captureElement(element)
+    const captured = describeElement(element)
     const selection: RawSelection = {
       scope: 'element',
       rect,
@@ -238,7 +235,7 @@ export function installAgent(): InternalAgentApi {
       rect,
       documentRect: toDocumentRect(rect),
       page: pageInfo(),
-      region: captureRegion(rect),
+      region: describeRegion(rect),
       label: `Region ${Math.round(rect.width)}x${Math.round(rect.height)}`,
     }
     emit({ v: PROTOCOL_VERSION, type: 'pick', selection })
@@ -387,12 +384,4 @@ export function installAgent(): InternalAgentApi {
   }
   globalScope[AGENT_GLOBAL] = api
   return api
-}
-
-export function describeCapturedElement(element: Element): { element: ElementMetadata; label: string } {
-  return captureElement(element)
-}
-
-export function describeCapturedRegion(rect: Rect): RegionMetadata {
-  return captureRegion(rect)
 }

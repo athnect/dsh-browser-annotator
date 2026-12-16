@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Annotator Metadata Fixture</title>
+    <style>
+      body { margin: 0; padding: 24px; font-family: sans-serif; }
+      section { margin-bottom: 24px; }
+      #save-changes { width: 220px; height: 48px; }
+      #summary-card { width: 340px; padding: 20px; border: 1px solid #888; }
+      #open-host, #closed-host { width: 240px; height: 48px; border: 1px solid #888; }
+      #region-box { width: 360px; padding: 12px; border: 1px solid #888; }
+      #long-region { width: 900px; padding: 12px; border: 1px solid #888; font-size: 12px; }
+      #preview-frame { width: 300px; height: 80px; border: 6px solid #888; }
+    </style>
+  </head>
+  <body>
+    <section>
+      <button id="save-changes" data-testid="save-changes" class="btn primary css-1x2y3z" aria-label="Save changes">Save</button>
+    </section>
+    <section>
+      <span id="duplicate-target" class="duplicate">First duplicate</span>
+      <span id="duplicate-target" class="duplicate">Second duplicate</span>
+      <div id="a1b2c3d4e5f6" class="generated-target">Generated id</div>
+      <a id="docs-link" class="nav-link" href="https://secret.example/token-abc">Docs</a>
+      <label for="email-field">Email address</label>
+      <input id="email-field" name="email" type="email" placeholder="you@example.com" value="alice@example.com">
+      <label for="password-field">Password</label>
+      <input id="password-field" name="password" type="password" value="hunter2-secret">
+      <input id="search-field" type="search" placeholder="Search catalog">
+      <span id="export-label">Export report</span>
+      <button id="export-button" aria-labelledby="export-label">Export</button>
+      <img id="logo-image" alt="Example logo" src="https://secret.example/logo.png?token=img-secret" width="80" height="40">
+    </section>
+    <section>
+      <div id="summary-card" class="summary-card" onclick="window.__onclickRan = true">
+        Order summary
+        <span id="summary-total">$42.00</span>
+        <a id="summary-link" href="https://secret.example/private">Details</a>
+        <script>window.__scriptToken = 'hidden-script-token';</script>
+      </div>
+    </section>
+    <section>
+      <div id="open-host"></div>
+      <div id="closed-host"></div>
+      <iframe id="preview-frame" title="Preview" srcdoc="<p>inner-frame-secret</p>"></iframe>
+    </section>
+    <section>
+      <div id="region-box">
+        <p>Region alpha.</p>
+        <p>Region beta.</p>
+      </div>
+      <p id="outside-region">Outside text.</p>
+    </section>
+    <section>
+      <div id="long-region"></div>
+    </section>
+    <script>
+      window.__onclickRan = false;
+      window.__scriptToken = 'not-set';
+      (() => {
+        const host = document.getElementById('open-host');
+        const root = host.attachShadow({ mode: 'open' });
+        const button = document.createElement('button');
+        button.id = 'shadow-save';
+        button.setAttribute('data-testid', 'shadow-save');
+        button.textContent = 'Inner save';
+        button.style.width = '100%';
+        button.style.height = '100%';
+        button.style.display = 'block';
+        root.appendChild(button);
+      })();
+      (() => {
+        const host = document.getElementById('closed-host');
+        const root = host.attachShadow({ mode: 'closed' });
+        const button = document.createElement('button');
+        button.id = 'closed-inner';
+        button.textContent = 'Closed inner';
+        button.style.width = '100%';
+        button.style.height = '100%';
+        button.style.display = 'block';
+        root.appendChild(button);
+      })();
+      const longRegion = document.getElementById('long-region');
+      for (let index = 0; index < 5; index += 1) {
+        const paragraph = document.createElement('p');
+        paragraph.textContent = `longword-${index} ` + 'word '.repeat(100);
+        longRegion.appendChild(paragraph);
+      }
+    </script>
+  </body>
+</html>
