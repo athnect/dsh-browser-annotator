@@ -317,6 +317,9 @@ test('keeps a bounded CSS locator for deeply nested duplicate elements', async (
 })
 
 test('omits hidden subtrees and redacts secret-looking values from the excerpt', async ({ page }) => {
+  await page.evaluate(() => {
+    document.title = 'API key: sk-live-title-123456789'
+  })
   const selection = await pickSelector(page, '#secret-card', 'padding')
   const serialized = JSON.stringify(selection)
   expect(serialized).not.toContain('hidden-token-1111')
@@ -325,11 +328,30 @@ test('omits hidden subtrees and redacts secret-looking values from the excerpt',
   expect(serialized).not.toContain('visibility-hidden-token-4444')
   expect(serialized).not.toContain('sk-live-secret-123456')
   expect(serialized).not.toContain('sk-live-attribute-999999')
+  expect(serialized).not.toContain('sk-live-title-123456789')
+  expect(serialized).not.toContain('sk-live-testid-123456789')
+  expect(selection.page.title).toBe('API key: [redacted]')
+  expect(selection.element?.locators[0]).toEqual({ kind: 'testid', value: '[redacted]', unique: true })
   expect(selection.element?.domExcerpt).not.toContain('aria-hidden')
   expect(selection.element?.domExcerpt).not.toContain('hidden')
   expect(selection.element?.domExcerpt).toContain('Visible account')
   expect(selection.element?.domExcerpt).toContain('Title attribute')
   expect(selection.element?.domExcerpt).toContain('[redacted]')
+})
+
+test('keeps display: contents wrappers rendered for metadata and region text', async ({ page }) => {
+  const button = await pickSelector(page, '#contents-button', 'padding')
+  expect(button.label).toBe('button "Contents button"')
+  expect(button.element?.name).toBe('Contents button')
+  expect(button.element?.text).toBe('Contents button')
+  expect(button.element?.domExcerpt).toContain('Contents button')
+
+  const card = await pickSelector(page, '#contents-card', 'padding')
+  expect(card.element?.domExcerpt).toContain('Wrapped visible text')
+  expect(card.element?.text).toContain('Wrapped visible text')
+
+  const region = await pickRegion(page, '#region-box')
+  expect(region.region?.text ?? '').toContain('Region gamma.')
 })
 
 test('updates hover with the cheap label path instead of full metadata extraction', async ({ page }) => {

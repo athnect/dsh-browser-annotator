@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { redactSecrets } from '../../src/page-agent/locator'
+import { redactSecrets } from '../../src/shared/redact'
 
 describe('redactSecrets', () => {
   it('redacts credential-looking tokens and assignments', () => {
     const samples = [
       'API key: sk-live-secret-123456',
+      'Stripe key sk_live_1234567890abcdef and rk_live_1234567890abcdef',
       'ghp_abcdefghijklmnopqrstuvwxyz0123456789',
       'Authorization: Bearer abcdefghijklmnop',
       'token=abcdefgh12345678',
@@ -20,5 +21,7 @@ describe('redactSecrets', () => {
     expect(redactSecrets('Save changes')).toBe('Save changes')
     expect(redactSecrets('Order total: $42.00')).toBe('Order total: $42.00')
     expect(redactSecrets('token: short')).toBe('token: short')
+    expect(redactSecrets('Password: required')).toBe('Password: required')
+    expect(redactSecrets('Token: generated')).toBe('Token: generated')
   })
 })

@@ -34,6 +34,8 @@ export interface FakeWebview extends HTMLElement {
   armedCalls: PickMode[]
   disarmCalls: number
   setMarksCalls: number
+  deferProbes: number
+  pendingProbes: Array<(value: number) => void>
   loadURLs: string[]
   loadURL: ReturnType<typeof vi.fn>
   getURL(): string
@@ -109,6 +111,8 @@ function fakeWebview(
   view.armedCalls = []
   view.disarmCalls = 0
   view.setMarksCalls = 0
+  view.deferProbes = 0
+  view.pendingProbes = []
   view.loadURLs = []
   let url = 'about:blank'
   let title = ''
@@ -156,7 +160,15 @@ function fakeWebview(
       view.injected = true
       return 1
     }
-    if (code.includes('api.version')) return view.injected ? 1 : 0
+    if (code.includes('api.version')) {
+      if (view.deferProbes > 0) {
+        view.deferProbes -= 1
+        return await new Promise<number>((resolve) => {
+          view.pendingProbes.push(resolve)
+        })
+      }
+      return view.injected ? 1 : 0
+    }
     if (code.includes('api.drain')) return JSON.stringify(view.queue.splice(0))
     if (code.includes('api.arm(')) {
       const match = /api\.arm\(("(?:element|region)")\)/.exec(code)

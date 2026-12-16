@@ -12,6 +12,7 @@ import {
 } from '../shared/contract'
 import { Overlay } from './overlay'
 import { describeElement, describeRegion, labelForElement } from './snapshot'
+import { redactSecrets } from '../shared/redact'
 
 interface Point {
   x: number
@@ -65,7 +66,7 @@ function toDocumentRect(rect: Rect): Rect {
 function pageInfo(): PageInfo {
   return {
     url: window.location.href,
-    title: document.title.slice(0, LIMITS.maxPageTitleLength),
+    title: redactSecrets(document.title).slice(0, LIMITS.maxPageTitleLength),
     viewport: {
       width: Math.max(1, finiteOr(window.innerWidth, 1)),
       height: Math.max(1, finiteOr(window.innerHeight, 1)),

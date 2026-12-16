@@ -225,6 +225,7 @@ describe('AnnotatorTab runtime', () => {
       expect(harness.bridge.release).toHaveBeenCalledWith('lease-pending')
     })
     expect(harness.bridge.release).toHaveBeenCalledTimes(1)
+    expect(harness.views).toHaveLength(0)
     rendered.unmount()
     expect(harness.bridge.release).toHaveBeenCalledTimes(1)
   })
@@ -266,6 +267,40 @@ describe('AnnotatorTab runtime', () => {
     await waitFor(() => {
       expect(view.loadURLs).toContain(NEXT_URL)
     })
+  })
+
+  it('ignores a stale probe that resolves after navigation', async () => {
+    const harness = createHarness()
+    await startReadyTab(harness)
+    const view = harness.views[0]!
+    view.deferProbes = 1
+    act(() => {
+      view.emitPageNavigation(FAILING_URL)
+    })
+    await waitFor(() => {
+      if (view.pendingProbes.length !== 1) throw new Error('waiting for the deferred probe')
+    })
+
+    act(() => {
+      view.emitPageNavigation(PAGE_TWO_URL)
+    })
+    await waitFor(
+      () => {
+        if (pickButton().disabled) throw new Error('waiting for the new page injection')
+      },
+      { timeout: 4000 },
+    )
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    act(() => {
+      view.pendingProbes[0]!(0)
+    })
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 50))
+    })
+    expect(pickButton().disabled).toBe(false)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(view.injected).toBe(true)
   })
 
   it('labels selections from another page', async () => {

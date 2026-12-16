@@ -88,7 +88,7 @@ If a batch is too long, the formatter first drops computed styles, then DOM exce
 
 ## Development
 
-Requirements: Node.js 20 or later and npm.
+Requirements: Node.js 24.15 or later and npm.
 
 ```sh
 npm ci
@@ -109,7 +109,8 @@ Useful commands:
 | `npm run build` | Build the Host half, client bundle, and page-agent bundle. |
 | `npm run typecheck` | Run TypeScript with strict checking. |
 | `npm run check:guards` | Scan runtime code, the package manifest, and the public tree. |
-| `npm test` | Build, run unit tests, then run browser tests. |
+| `npm test` | Build, run unit and React component tests, then run browser tests. |
+| `npm run check:build` | Fail when committed `lib/` or `dist/` artifacts differ from a fresh build. |
 | `npm run check` | Typecheck, guards, build, unit/component tests, browser tests, and a build-drift check. |
 
 The build produces `lib/index.js`, `lib/client.js`, and `dist/page-agent.js`. Those artifacts are committed so installation from GitHub does not need a build step or install script.

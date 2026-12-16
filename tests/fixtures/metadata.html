@@ -13,6 +13,8 @@
       #long-region { width: 900px; padding: 12px; border: 1px solid #888; font-size: 12px; }
       #preview-frame { width: 300px; height: 80px; border: 6px solid #888; }
       #secret-card { width: 340px; padding: 12px; border: 1px solid #888; }
+      #contents-card { width: 340px; padding: 12px; border: 1px solid #888; }
+      #contents-button { padding: 12px 20px; }
     </style>
   </head>
   <body>
@@ -50,6 +52,7 @@
       <div id="region-box">
         <p>Region alpha.</p>
         <p>Region beta.</p>
+        <span style="display: contents">Region gamma.</span>
       </div>
       <p id="outside-region">Outside text.</p>
     </section>
@@ -57,7 +60,7 @@
       <div id="long-region"></div>
     </section>
     <section>
-      <div id="secret-card" class="secret-card">
+      <div id="secret-card" class="secret-card" data-testid="sk-live-testid-123456789">
         Visible account
         <span hidden>hidden-token-1111</span>
         <span aria-hidden="true">aria-hidden-token-2222</span>
@@ -66,6 +69,12 @@
         <span>API key: sk-live-secret-123456</span>
         <span title="secret sk-live-attribute-999999">Title attribute</span>
       </div>
+    </section>
+    <section>
+      <div id="contents-card" class="contents-card">
+        <span style="display: contents"><span>Wrapped visible text</span></span>
+      </div>
+      <button id="contents-button" type="button"><span style="display: contents">Contents button</span></button>
     </section>
     <script>
       window.__onclickRan = false;

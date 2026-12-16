@@ -1,4 +1,5 @@
 import { LIMITS, type LocatorCandidate } from '../shared/contract'
+import { redactSecrets } from '../shared/redact'
 
 const SHORT_TEXT_LIMIT = 80
 const GENERATED_PREFIX = /^(?:ember|react|radix|headlessui|mui|chakra|rc|ng|vue|svelte|sc|css|jsx|emotion|styled|tw)[-_]/i
@@ -48,45 +49,52 @@ const ROLE_PEER_SELECTOR = [
 const SKIP_TEXT_SELECTOR =
   'script, style, noscript, template, textarea, select, option, [aria-hidden="true"], [hidden], [inert]'
 
-const SECRET_PATTERNS: readonly RegExp[] = [
-  /\bsk-(?:live-|test-|prod-)?[A-Za-z0-9_-]{8,}\b/g,
-  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
-  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
-  /\bAKIA[0-9A-Z]{16}\b/g,
-  /\bAIza[0-9A-Za-z_-]{20,}\b/g,
-  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
-  /\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*/gi,
-  /\b(?:api[\s_-]?key|apikey|access[\s_-]?token|auth[\s_-]?token|refresh[\s_-]?token|client[\s_-]?secret|secret[\s_-]?key|password|passwd|token|secret)\s*[:=]\s*["']?[A-Za-z0-9._~+/-]{8,}["']?/gi,
-]
+type VisibilityElement = Element & {
+  checkVisibility?: (options?: { checkOpacity?: boolean; checkVisibilityCSS?: boolean }) => boolean
+}
 
-export function redactSecrets(value: string): string {
-  let text = value
-  for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, '[redacted]')
-  return text
+function hasHiddenAttribute(element: Element): boolean {
+  if (element.hasAttribute('hidden') || element.hasAttribute('inert')) return true
+  return (element.getAttribute('aria-hidden') ?? '').toLowerCase() === 'true'
 }
 
 export function isElementHidden(element: Element): boolean {
-  if (element.hasAttribute('hidden') || element.hasAttribute('inert')) return true
-  if ((element.getAttribute('aria-hidden') ?? '').toLowerCase() === 'true') return true
-  const check = (
-    element as Element & {
-      checkVisibility?: (options?: { checkOpacity?: boolean; checkVisibilityCSS?: boolean }) => boolean
+  let current: Element | null = element
+  while (current !== null) {
+    if (hasHiddenAttribute(current)) return true
+    const check: VisibilityElement['checkVisibility'] = (current as VisibilityElement).checkVisibility
+    if (typeof check === 'function') {
+      try {
+        if (check.call(current, { checkOpacity: true, checkVisibilityCSS: true })) return false
+      } catch {
+        // Fall through to computed-style checks.
+      }
+      try {
+        const style = window.getComputedStyle(current)
+        if (style.display === 'contents') {
+          if (style.visibility === 'hidden' || style.visibility === 'collapse') return true
+          current = current.parentElement
+          continue
+        }
+        return true
+      } catch {
+        return false
+      }
     }
-  ).checkVisibility
-  if (typeof check === 'function') {
+    let style: CSSStyleDeclaration
     try {
-      return !check.call(element, { checkOpacity: true, checkVisibilityCSS: true })
+      style = window.getComputedStyle(current)
     } catch {
-      // Fall through to computed-style checks.
+      return false
     }
-  }
-  try {
-    const style = window.getComputedStyle(element)
+    if (style.display === 'contents') {
+      if (style.visibility === 'hidden' || style.visibility === 'collapse') return true
+      current = current.parentElement
+      continue
+    }
     if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return true
     if (style.opacity === '0') return true
-  } catch {
-    // A detached or non-rendered element has nothing to extract.
+    return false
   }
   return false
 }
@@ -251,7 +259,7 @@ export function visibleText(element: Element, maxLength: number = LIMITS.maxText
     }
     node = walker.nextNode()
   }
-  return parts.join(' ')
+  return redactSecrets(parts.join(' '))
 }
 
 function accessibleNameRaw(element: Element): string {
@@ -413,5 +421,7 @@ export function candidateLocators(element: Element): LocatorCandidate[] {
   if (text !== null) candidates.push(text)
   const css = cssCandidate(element, root)
   candidates.push(css)
-  return candidates.slice(0, LIMITS.maxLocators)
+  return candidates
+    .slice(0, LIMITS.maxLocators)
+    .map((candidate) => ({ ...candidate, value: redactSecrets(candidate.value) }))
 }

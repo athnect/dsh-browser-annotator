@@ -2,6 +2,7 @@ import * as React from 'react'
 import agentSource from 'virtual:page-agent-source'
 import { AGENT_GLOBAL, PROTOCOL_VERSION, type PickMode, type SelectionMark } from '../shared/contract'
 import { normalizeHttpUrl } from '../shared/url'
+import { redactSecrets } from '../shared/redact'
 import { parseAgentDrain } from '../shared/validate'
 import { BrowserBar } from './BrowserBar'
 import { SelectionPanel, type SelectionStatus } from './SelectionPanel'
@@ -341,7 +342,7 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
           setCurrentUrl(nextUrl)
           setAddress(nextUrl)
         }
-        setPageTitle(view.getTitle() || '')
+        setPageTitle(redactSecrets(view.getTitle() || ''))
         setCanGoBack(Boolean(typeof view.canGoBack === 'function' && view.canGoBack()))
         setCanGoForward(Boolean(typeof view.canGoForward === 'function' && view.canGoForward()))
       } catch {
@@ -442,7 +443,8 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
         view.addEventListener('page-title-updated', (event) => {
           if (cancelled) return
           const title = (event as WebviewTitleEvent).title
-          setPageTitle(typeof title === 'string' && title !== '' ? title : view?.getTitle() ?? '')
+          const fallback = view?.getTitle() ?? ''
+          setPageTitle(redactSecrets(typeof title === 'string' && title !== '' ? title : fallback))
         })
         view.addEventListener('did-fail-load', (event) => {
           if (cancelled) return

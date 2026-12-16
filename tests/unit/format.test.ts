@@ -195,4 +195,38 @@ describe('formatSelectionContext', () => {
     )
     expect(formatSelectionContext(items)).toEqual({ ok: false, reason: 'context-too-large' })
   })
+
+  it('redacts secret-looking page fields across the rendered context', () => {
+    const secretItem = item({
+      page: {
+        url: pageUrl,
+        title: 'API key: sk-live-title-123456789',
+        viewport: { width: 1440, height: 900, dpr: 2 },
+      },
+      label: 'button "sk-live-label-123456789"',
+      element: element({
+        name: 'API key: sk-live-name-123456789',
+        text: 'sk-live-text-123456789',
+        domExcerpt: '<button data-testid="sk-live-dom-123456789">sk-live-domtext-123456789</button>',
+        locators: [{ kind: 'testid', value: 'sk-live-testid-123456789', unique: true }],
+        shadowPath: ['div#sk-live-host-123456789'],
+      }),
+    })
+    const text = textOf(formatSelectionContext([secretItem]))
+    for (const secret of [
+      'sk-live-title-123456789',
+      'sk-live-label-123456789',
+      'sk-live-name-123456789',
+      'sk-live-text-123456789',
+      'sk-live-dom-123456789',
+      'sk-live-domtext-123456789',
+      'sk-live-testid-123456789',
+      'sk-live-host-123456789',
+    ]) {
+      expect(text).not.toContain(secret)
+    }
+    expect(text).toContain('Page: API key: [redacted]')
+    expect(text).toContain('testid: [redacted] (unique)')
+    expect(text).toContain('Shadow path: div#[redacted]')
+  })
 })

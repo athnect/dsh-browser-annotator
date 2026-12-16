@@ -1,5 +1,6 @@
 import type { PendingSelection } from '../shared/contract'
 import { formatSelectionContext } from '../shared/format'
+import { redactSecrets } from '../shared/redact'
 import { redactUrlForContext } from '../shared/url'
 import { COPY } from './copy'
 import type { FileUploadService, InputActions, PromptContentPart, SessionFace } from './dsh-types'
@@ -55,7 +56,10 @@ export function buildQuoteSummary(items: readonly PendingSelection[]): QuoteSumm
   return {
     label: COPY['send.selectionLabel'],
     body: bodyLabel(items.length),
-    title: first === undefined ? COPY['send.untitledPage'] : first.page.title.trim() || COPY['send.untitledPage'],
+    title:
+      first === undefined
+        ? COPY['send.untitledPage']
+        : redactSecrets(first.page.title.trim()) || COPY['send.untitledPage'],
     detail: first === undefined ? '' : hostOf(first.page.url),
   }
 }

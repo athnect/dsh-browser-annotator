@@ -1,4 +1,5 @@
 import { LIMITS, type ElementMetadata, type PendingSelection, type Rect, type RegionMetadata } from './contract'
+import { redactSecrets } from './redact'
 import { redactUrlForContext } from './url'
 
 export type OmittedField = 'styles' | 'dom' | 'extra-locators' | 'page-text'
@@ -49,7 +50,8 @@ function quoteUserComment(comment: string): string {
 
 function pageText(value: string | undefined, config: RenderConfig): string | undefined {
   if (value === undefined) return undefined
-  const text = config.truncatePageText ? truncateMarked(value, LIMITS.reducedTextLength) : oneLine(value)
+  const redacted = redactSecrets(oneLine(value))
+  const text = config.truncatePageText ? truncateMarked(redacted, LIMITS.reducedTextLength) : redacted
   return text === '' ? undefined : text
 }
 
@@ -58,7 +60,7 @@ function renderLocators(element: ElementMetadata, maxLocators: number): string[]
   if (locators.length === 0) return []
   const lines = ['Locators:']
   for (const locator of locators) {
-    lines.push(`- ${locator.kind}: ${oneLine(locator.value)} (${locator.unique ? 'unique' : 'not unique'})`)
+    lines.push(`- ${locator.kind}: ${redactSecrets(oneLine(locator.value))} (${locator.unique ? 'unique' : 'not unique'})`)
   }
   return lines
 }
@@ -75,13 +77,13 @@ function renderElement(
     if (entries.length > 0) {
       lines.push('Styles:')
       for (const [property, value] of entries) {
-        lines.push(`- ${property}: ${oneLine(value ?? '')}`)
+        lines.push(`- ${property}: ${redactSecrets(oneLine(value ?? ''))}`)
       }
     }
   }
 
   if (config.includeDom && element.domExcerpt !== undefined) {
-    const excerpt = oneLine(element.domExcerpt)
+    const excerpt = oneLine(redactSecrets(element.domExcerpt))
     if (excerpt !== '') lines.push(`DOM excerpt: ${excerpt}`)
   }
 
@@ -93,7 +95,7 @@ function renderElement(
   if (text !== undefined) lines.push(`Visible text: ${text}`)
 
   if (element.shadowPath !== undefined && element.shadowPath.length > 0) {
-    lines.push(`Shadow path: ${element.shadowPath.map((entry) => oneLine(entry)).join(' > ')}`)
+    lines.push(`Shadow path: ${element.shadowPath.map((entry) => redactSecrets(oneLine(entry))).join(' > ')}`)
     lines.push('Shadow note: CSS locators apply within the innermost shadow root, not across shadow boundaries.')
   }
   return lines
@@ -107,7 +109,7 @@ function renderRegion(region: RegionMetadata, config: RenderConfig): string[] {
 function renderItem(item: PendingSelection, config: RenderConfig): string {
   const lines: string[] = []
   lines.push(`${item.order}. ${item.scope === 'element' ? 'Element' : 'Region'} selection`)
-  lines.push(`Page: ${oneLine(item.page.title) || '(untitled)'}`)
+  lines.push(`Page: ${redactSecrets(oneLine(item.page.title)) || '(untitled)'}`)
   lines.push(`URL: ${redactUrlForContext(item.page.url)}`)
   lines.push(
     `Viewport: ${formatNumber(item.page.viewport.width)}x${formatNumber(item.page.viewport.height)} (device pixel ratio ${formatNumber(item.page.viewport.dpr)})`,

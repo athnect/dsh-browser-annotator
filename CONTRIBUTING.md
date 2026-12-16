@@ -13,7 +13,7 @@ Thanks for considering a contribution. Browser Annotator is an MIT-licensed, loc
 
 ## Development setup
 
-Requirements: Node.js 20 or later and npm.
+Requirements: Node.js 24.15 or later and npm.
 
 ```sh
 npm ci
@@ -30,7 +30,7 @@ npx playwright install-deps chromium
 ## Making a change
 
 - Write a failing test first for behavior changes, then make it pass. Unit tests use Vitest; React component tests use Vitest with jsdom and Testing Library; page-agent tests use Playwright.
-- Run `npm run check` before opening a pull request. It runs typecheck, repository guards, a fresh build, unit tests, and Playwright tests.
+- Run `npm run check` before opening a pull request. It runs typecheck, repository guards, a fresh build, unit and React component tests, Playwright tests, and a build-drift check that fails when committed `lib/` or `dist/` files differ from the fresh build.
 - Run `npm run build` and commit the updated generated artifacts (`lib/index.js`, `lib/client.js`, `dist/page-agent.js`) with source changes. Do not hand-edit generated files.
 - Keep the page agent self-contained and framework-free. It must not import Node modules or make network requests.
 - Keep visible UI text in `src/client/copy.ts`. Use DSH aliases such as `--dsw-alias-label-primary` and `--dsw-alias-bg-layer-1` rather than hard-coded theme colors.

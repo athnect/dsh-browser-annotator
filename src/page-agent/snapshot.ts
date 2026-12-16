@@ -13,10 +13,10 @@ import {
   isElementHidden,
   isStableId,
   normalizeText,
-  redactSecrets,
   stableClasses,
   visibleText,
 } from './locator'
+import { redactSecrets } from '../shared/redact'
 
 const SKIP_TAGS = new Set([
   'script',
@@ -177,9 +177,9 @@ function computedStyles(element: Element): Partial<Record<StyleProperty, string>
 function hostDescriptor(host: Element): string {
   const tag = host.tagName.toLowerCase()
   const id = host.getAttribute('id')?.trim() ?? ''
-  if (isStableId(id)) return `${tag}#${id}`
+  if (isStableId(id)) return redactSecrets(`${tag}#${id}`)
   const classes = stableClasses(host)
-  return classes.length === 0 ? tag : `${tag}.${classes[0]}`
+  return classes.length === 0 ? tag : redactSecrets(`${tag}.${classes[0]}`)
 }
 
 function shadowPathFor(element: Element): string[] | undefined {
@@ -221,9 +221,11 @@ export function describeElement(element: Element): { element: ElementMetadata; l
   const shadowPath = shadowPathFor(element)
 
   const metadata: ElementMetadata = { tag, locators }
-  if (id !== '' && id.length <= LIMITS.maxIdLength) metadata.id = id
+  if (id !== '' && id.length <= LIMITS.maxIdLength) metadata.id = redactSecrets(id)
   if (classes.length > 0) {
-    metadata.classes = classes.slice(0, LIMITS.maxClasses).map((value) => value.slice(0, LIMITS.maxClassNameLength))
+    metadata.classes = classes
+      .slice(0, LIMITS.maxClasses)
+      .map((value) => redactSecrets(value.slice(0, LIMITS.maxClassNameLength)))
   }
   if (role !== null) metadata.role = role
   if (name !== '') metadata.name = name
@@ -287,7 +289,7 @@ function collectRegionText(region: Rect, maxLength: number): string {
     }
     node = walker.nextNode()
   }
-  return parts.join(' ')
+  return redactSecrets(parts.join(' '))
 }
 
 export function describeRegion(rect: Rect): RegionMetadata {

@@ -253,6 +253,24 @@
     }
   };
 
+  // src/shared/redact.ts
+  var SECRET_PATTERNS = [
+    /\b(?:sk|rk|pk)[_-](?:live[_-]|test[_-]|prod[_-])?[A-Za-z0-9_-]{8,}\b/g,
+    /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g,
+    /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
+    /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
+    /\bAKIA[0-9A-Z]{16}\b/g,
+    /\bAIza[0-9A-Za-z_-]{20,}\b/g,
+    /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
+    /\bBearer\s+[A-Za-z0-9._~+_/-]{12,}=*/gi,
+    /\b(?:api[\s_-]?key|apikey|access[\s_-]?token|auth[\s_-]?token|refresh[\s_-]?token|client[\s_-]?secret|secret[\s_-]?key|password|passwd|token|secret)\s*[:=]\s*["']?(?=[A-Za-z0-9._~+_/-]{8,})(?=[A-Za-z0-9._~+_/-]*[0-9._~+_/-])[A-Za-z0-9._~+_/-]{8,}["']?/gi
+  ];
+  function redactSecrets(value) {
+    let text = value;
+    for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, "[redacted]");
+    return text;
+  }
+
   // src/page-agent/locator.ts
   var SHORT_TEXT_LIMIT = 80;
   var GENERATED_PREFIX = /^(?:ember|react|radix|headlessui|mui|chakra|rc|ng|vue|svelte|sc|css|jsx|emotion|styled|tw)[-_]/i;
@@ -298,37 +316,46 @@
     "form"
   ].join(", ");
   var SKIP_TEXT_SELECTOR = 'script, style, noscript, template, textarea, select, option, [aria-hidden="true"], [hidden], [inert]';
-  var SECRET_PATTERNS = [
-    /\bsk-(?:live-|test-|prod-)?[A-Za-z0-9_-]{8,}\b/g,
-    /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g,
-    /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
-    /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
-    /\bAKIA[0-9A-Z]{16}\b/g,
-    /\bAIza[0-9A-Za-z_-]{20,}\b/g,
-    /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
-    /\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*/gi,
-    /\b(?:api[\s_-]?key|apikey|access[\s_-]?token|auth[\s_-]?token|refresh[\s_-]?token|client[\s_-]?secret|secret[\s_-]?key|password|passwd|token|secret)\s*[:=]\s*["']?[A-Za-z0-9._~+/-]{8,}["']?/gi
-  ];
-  function redactSecrets(value) {
-    let text = value;
-    for (const pattern of SECRET_PATTERNS) text = text.replace(pattern, "[redacted]");
-    return text;
+  function hasHiddenAttribute(element) {
+    if (element.hasAttribute("hidden") || element.hasAttribute("inert")) return true;
+    return (element.getAttribute("aria-hidden") ?? "").toLowerCase() === "true";
   }
   function isElementHidden(element) {
-    if (element.hasAttribute("hidden") || element.hasAttribute("inert")) return true;
-    if ((element.getAttribute("aria-hidden") ?? "").toLowerCase() === "true") return true;
-    const check = element.checkVisibility;
-    if (typeof check === "function") {
-      try {
-        return !check.call(element, { checkOpacity: true, checkVisibilityCSS: true });
-      } catch {
+    let current = element;
+    while (current !== null) {
+      if (hasHiddenAttribute(current)) return true;
+      const check = current.checkVisibility;
+      if (typeof check === "function") {
+        try {
+          if (check.call(current, { checkOpacity: true, checkVisibilityCSS: true })) return false;
+        } catch {
+        }
+        try {
+          const style2 = window.getComputedStyle(current);
+          if (style2.display === "contents") {
+            if (style2.visibility === "hidden" || style2.visibility === "collapse") return true;
+            current = current.parentElement;
+            continue;
+          }
+          return true;
+        } catch {
+          return false;
+        }
       }
-    }
-    try {
-      const style = window.getComputedStyle(element);
+      let style;
+      try {
+        style = window.getComputedStyle(current);
+      } catch {
+        return false;
+      }
+      if (style.display === "contents") {
+        if (style.visibility === "hidden" || style.visibility === "collapse") return true;
+        current = current.parentElement;
+        continue;
+      }
       if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse") return true;
       if (style.opacity === "0") return true;
-    } catch {
+      return false;
     }
     return false;
   }
@@ -474,7 +501,7 @@
       }
       node = walker.nextNode();
     }
-    return parts.join(" ");
+    return redactSecrets(parts.join(" "));
   }
   function accessibleNameRaw(element) {
     const ariaLabel = normalizeText(element.getAttribute("aria-label") ?? "");
@@ -617,7 +644,7 @@
     if (text !== null) candidates.push(text);
     const css = cssCandidate(element, root);
     candidates.push(css);
-    return candidates.slice(0, LIMITS.maxLocators);
+    return candidates.slice(0, LIMITS.maxLocators).map((candidate) => ({ ...candidate, value: redactSecrets(candidate.value) }));
   }
 
   // src/page-agent/snapshot.ts
@@ -758,9 +785,9 @@
   function hostDescriptor(host) {
     const tag = host.tagName.toLowerCase();
     const id = host.getAttribute("id")?.trim() ?? "";
-    if (isStableId(id)) return `${tag}#${id}`;
+    if (isStableId(id)) return redactSecrets(`${tag}#${id}`);
     const classes = stableClasses(host);
-    return classes.length === 0 ? tag : `${tag}.${classes[0]}`;
+    return classes.length === 0 ? tag : redactSecrets(`${tag}.${classes[0]}`);
   }
   function shadowPathFor(element) {
     const path = [];
@@ -797,9 +824,9 @@
     const locators = candidateLocators(element);
     const shadowPath = shadowPathFor(element);
     const metadata = { tag, locators };
-    if (id !== "" && id.length <= LIMITS.maxIdLength) metadata.id = id;
+    if (id !== "" && id.length <= LIMITS.maxIdLength) metadata.id = redactSecrets(id);
     if (classes.length > 0) {
-      metadata.classes = classes.slice(0, LIMITS.maxClasses).map((value) => value.slice(0, LIMITS.maxClassNameLength));
+      metadata.classes = classes.slice(0, LIMITS.maxClasses).map((value) => redactSecrets(value.slice(0, LIMITS.maxClassNameLength)));
     }
     if (role !== null) metadata.role = role;
     if (name !== "") metadata.name = name;
@@ -853,7 +880,7 @@
       }
       node = walker.nextNode();
     }
-    return parts.join(" ");
+    return redactSecrets(parts.join(" "));
   }
   function describeRegion(rect) {
     const text = collectRegionText(rect, LIMITS.maxRegionTextLength);
@@ -894,7 +921,7 @@
   function pageInfo() {
     return {
       url: window.location.href,
-      title: document.title.slice(0, LIMITS.maxPageTitleLength),
+      title: redactSecrets(document.title).slice(0, LIMITS.maxPageTitleLength),
       viewport: {
         width: Math.max(1, finiteOr(window.innerWidth, 1)),
         height: Math.max(1, finiteOr(window.innerHeight, 1)),

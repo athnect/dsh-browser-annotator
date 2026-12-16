@@ -74,6 +74,14 @@ describe('buildQuoteSummary', () => {
       detail: 'shop.example',
     })
   })
+
+  it('redacts secret-looking page titles in the quote summary', () => {
+    const summary = buildQuoteSummary([
+      makeItem(1, { page: { ...makeItem(1).page, title: 'API key: sk-live-title-123456789' } }),
+    ])
+    expect(summary.title).toBe('API key: [redacted]')
+    expect(JSON.stringify(summary)).not.toContain('sk-live-title-123456789')
+  })
 })
 
 describe('addToPrompt', () => {
