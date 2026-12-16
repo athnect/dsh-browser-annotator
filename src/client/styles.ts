@@ -516,6 +516,19 @@ export const STYLES = `
   font-size: 11px;
 }
 
+.dsh-browser-annotator-panel__status {
+  color: var(--ba-label-2);
+  font-size: 11px;
+}
+
+.dsh-browser-annotator-panel__status--error {
+  color: var(--ba-error);
+}
+
+.dsh-browser-annotator-panel__status--success {
+  color: var(--ba-success);
+}
+
 .dsh-browser-annotator-source-note {
   color: var(--ba-label-2);
   font-size: 11px;

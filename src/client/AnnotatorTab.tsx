@@ -1,10 +1,22 @@
 import * as React from 'react'
 import agentSource from 'virtual:page-agent-source'
-import { AGENT_GLOBAL, PROTOCOL_VERSION, type PickMode } from '../shared/contract'
+import { AGENT_GLOBAL, PROTOCOL_VERSION, type PickMode, type SelectionMark } from '../shared/contract'
 import { normalizeHttpUrl } from '../shared/url'
+import { parseAgentDrain } from '../shared/validate'
 import { BrowserBar } from './BrowserBar'
+import { SelectionPanel, type SelectionStatus } from './SelectionPanel'
+import { SelectionToolbar } from './SelectionToolbar'
 import { STYLES } from './styles'
 import { GuestLeaseSession, desktopBridge, storageAccountFor } from './guest-lease'
+import {
+  addSelection,
+  clearBatch,
+  emptyBatch,
+  marksForUrl,
+  removeSelection,
+  setComment as changeComment,
+  type SelectionBatch,
+} from './selection-state'
 import type { AnnotatorTabProps, WebviewElement } from './dsh-types'
 
 type GuestState = 'acquiring' | 'ready' | 'failed' | 'unsupported'
@@ -23,11 +35,15 @@ interface WebviewFailEvent extends Event {
 }
 
 const WORKSPACE_FALLBACK_MS = 4000
+const PICK_POLL_MS = 100
 const AGENT_RETRY_DELAYS_MS = [120, 240]
 const AGENT_PROBE = `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];return api&&typeof api.version==='number'?api.version:0})()`
 const AGENT_ARM = (mode: PickMode): string =>
   `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];return api&&typeof api.arm==='function'?api.arm(${JSON.stringify(mode)}):false})()`
 const AGENT_DISARM = `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];if(api&&typeof api.disarm==='function')api.disarm();return true})()`
+const AGENT_DRAIN = `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];return api&&typeof api.drain==='function'?api.drain():'[]'})()`
+const AGENT_SET_MARKS = (marks: readonly SelectionMark[]): string =>
+  `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];if(api&&typeof api.setMarks==='function')api.setMarks(${JSON.stringify(marks)});return true})()`
 const AGENT_INJECT = `${agentSource}\n;${AGENT_PROBE}`
 
 async function runAgentCommand(view: WebviewElement, code: string): Promise<unknown> {
@@ -40,6 +56,16 @@ async function runAgentCommand(view: WebviewElement, code: string): Promise<unkn
 
 function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, milliseconds))
+}
+
+function createSelectionId(): string {
+  try {
+    const source = globalThis.crypto
+    if (source !== undefined && typeof source.randomUUID === 'function') return source.randomUUID()
+  } catch {
+    // Fall through to a local identifier.
+  }
+  return `selection-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 }
 
 export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
@@ -68,12 +94,17 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
   const [agentReady, setAgentReady] = React.useState(false)
   const [mode, setMode] = React.useState<PickMode | null>(null)
   const [retryToken, setRetryToken] = React.useState(0)
+  const [batch, setBatch] = React.useState<SelectionBatch>(() => emptyBatch())
+  const [screenshotIncluded, setScreenshotIncluded] = React.useState(false)
+  const [status, setStatus] = React.useState<SelectionStatus | null>(null)
 
   const hostRef = React.useRef<HTMLDivElement | null>(null)
   const webviewRef = React.useRef<WebviewElement | null>(null)
   const pendingUrlRef = React.useRef(initialCheck?.ok ? initialCheck.url : '')
   const agentReadyRef = React.useRef(false)
   const modeRef = React.useRef<PickMode | null>(null)
+  const batchRef = React.useRef(batch)
+  const currentUrlRef = React.useRef('')
   const tabActionsRef = React.useRef(tab.actions)
   const tRef = React.useRef(t)
   const mountedRef = React.useRef(true)
@@ -81,6 +112,8 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
   tabActionsRef.current = tab.actions
   tRef.current = t
   modeRef.current = mode
+  batchRef.current = batch
+  currentUrlRef.current = currentUrl
 
   React.useEffect(() => {
     mountedRef.current = true
@@ -143,6 +176,7 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
     setGuest('acquiring')
     setGuestError('')
     setCurrentUrl('')
+    currentUrlRef.current = ''
     setPageTitle('')
     setLoading(false)
     setCanGoBack(false)
@@ -207,6 +241,7 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
       try {
         const nextUrl = typeof urlHint === 'string' && urlHint !== '' ? urlHint : view.getURL()
         if (typeof nextUrl === 'string' && nextUrl !== '' && !nextUrl.startsWith('about:')) {
+          currentUrlRef.current = nextUrl
           setCurrentUrl(nextUrl)
           setAddress(nextUrl)
         }
@@ -230,11 +265,18 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
       }
     }
 
+    const pushMarks = (): void => {
+      if (view === null || cancelled) return
+      const marks = marksForUrl(batchRef.current, currentUrlRef.current)
+      void runAgentCommand(view, AGENT_SET_MARKS(marks))
+    }
+
     const injectAndFlush = async (): Promise<void> => {
       const ok = await ensureAgent()
       if (!ok || cancelled || view === null) return
       if (pendingUrlRef.current !== '') await flushPending()
       if (modeRef.current !== null) await runAgentCommand(view, AGENT_ARM(modeRef.current))
+      pushMarks()
     }
 
     session
@@ -257,6 +299,7 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
         view.addEventListener('did-start-loading', () => {
           if (cancelled) return
           setLoading(true)
+          setStatus(null)
           if (modeRef.current !== null) {
             modeRef.current = null
             setMode(null)
@@ -274,13 +317,16 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
           syncNavigation((event as WebviewNavigationEvent).url)
           updateAgentReady(false)
           void ensureAgent().then((ok) => {
-            if (ok && !cancelled && pendingUrlRef.current !== '') void flushPending()
+            if (!ok || cancelled) return
+            pushMarks()
+            if (pendingUrlRef.current !== '') void flushPending()
           })
         })
         view.addEventListener('did-navigate-in-page', (event) => {
           if (cancelled) return
           syncNavigation((event as WebviewNavigationEvent).url)
-          if (!localAgentReady) void injectAndFlush()
+          if (localAgentReady) pushMarks()
+          else void injectAndFlush()
         })
         view.addEventListener('page-title-updated', (event) => {
           if (cancelled) return
@@ -340,6 +386,64 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
     if (view !== null && agentReadyRef.current) void runAgentCommand(view, AGENT_DISARM)
   }, [tab.visible])
 
+  React.useEffect(() => {
+    if (mode === null || tab.visible === false) return undefined
+    let stopped = false
+    let running = false
+    const timer = window.setInterval(() => {
+      if (stopped || running) return
+      const view = webviewRef.current
+      if (view === null || !agentReadyRef.current) return
+      running = true
+      void view
+        .executeJavaScript(AGENT_DRAIN, false)
+        .then((raw) => {
+          if (stopped) return
+          const parsed = parseAgentDrain(raw)
+          if (parsed.dropped > 0) {
+            setStatus({ text: tRef.current('pick.malformed'), tone: 'error' })
+          }
+          for (const event of parsed.events) {
+            if (event.type === 'pick') {
+              const result = addSelection(batchRef.current, event.selection, {
+                id: createSelectionId(),
+                capturedAt: new Date().toISOString(),
+              })
+              batchRef.current = result.batch
+              setBatch(result.batch)
+              if (!result.added) {
+                setStatus({ text: tRef.current('selections.limit'), tone: 'error' })
+              } else if (parsed.dropped === 0) {
+                setStatus(null)
+              }
+            } else if (event.type === 'cancel') {
+              modeRef.current = null
+              setMode(null)
+            } else if (event.type === 'error') {
+              setStatus({ text: tRef.current('pick.agentError'), tone: 'error' })
+            }
+          }
+        })
+        .catch(() => {
+          // The page may be navigating; the next poll tries again.
+        })
+        .finally(() => {
+          running = false
+        })
+    }, PICK_POLL_MS)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+    }
+  }, [mode, tab.visible])
+
+  React.useEffect(() => {
+    if (!agentReady || guest !== 'ready') return
+    const view = webviewRef.current
+    if (view === null) return
+    void runAgentCommand(view, AGENT_SET_MARKS(marksForUrl(batch, currentUrl)))
+  }, [batch, currentUrl, agentReady, guest])
+
   const navigate = (raw: string): void => {
     const checked = normalizeHttpUrl(raw)
     if (!checked.ok) {
@@ -396,7 +500,7 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
       applyMode(null)
       return
     }
-    if (!agentReady) return
+    if (!agentReady || currentUrl === '' || !normalizeHttpUrl(currentUrl).ok) return
     applyMode(nextMode)
   }
 
@@ -404,7 +508,32 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
     applyMode(null)
   }
 
-  const canPick = guest === 'ready' && agentReady
+  const updateSelectionComment = (id: string, comment: string): void => {
+    setBatch((current) => {
+      const next = changeComment(current, id, comment)
+      batchRef.current = next
+      return next
+    })
+  }
+
+  const removeItem = (id: string): void => {
+    setBatch((current) => {
+      const next = removeSelection(current, id)
+      batchRef.current = next
+      return next
+    })
+    setStatus(null)
+  }
+
+  const clearAll = (): void => {
+    const next = clearBatch(batchRef.current)
+    batchRef.current = next
+    setBatch(next)
+    setScreenshotIncluded(false)
+    setStatus(null)
+  }
+
+  const canPick = guest === 'ready' && agentReady && currentUrl !== '' && normalizeHttpUrl(currentUrl).ok
   const barDisabled = guest === 'unsupported'
   const showEmptyState = guest === 'ready' && currentUrl === '' && !loading
 
@@ -460,51 +589,23 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
           </div>
         ) : null}
       </div>
-      <div className="dsh-browser-annotator-toolbar" role="toolbar" aria-label={t('pick.hint')}>
-        <button
-          type="button"
-          className="dsh-browser-annotator-button"
-          data-active={mode === 'element'}
-          aria-pressed={mode === 'element'}
-          disabled={!canPick}
-          onClick={() => toggleMode('element')}
-        >
-          {t('pick.element')}
-        </button>
-        <button
-          type="button"
-          className="dsh-browser-annotator-button"
-          data-active={mode === 'region'}
-          aria-pressed={mode === 'region'}
-          disabled={!canPick}
-          onClick={() => toggleMode('region')}
-        >
-          {t('pick.region')}
-        </button>
-        <button
-          type="button"
-          className="dsh-browser-annotator-button dsh-browser-annotator-button--ghost"
-          disabled={mode === null}
-          onClick={clearPicks}
-        >
-          {t('pick.clear')}
-        </button>
-        <span className="dsh-browser-annotator-toolbar__hint">
-          {mode === 'element'
-            ? t('pick.armedElement')
-            : mode === 'region'
-              ? t('pick.armedRegion')
-              : canPick
-                ? t('pick.hint')
-                : t('browser.agentUnavailable')}
-        </span>
-      </div>
-      <section className="dsh-browser-annotator-panel" aria-label={t('selections.title')}>
-        <div className="dsh-browser-annotator-panel__header">
-          <h2 className="dsh-browser-annotator-panel__title">{t('selections.title')}</h2>
-        </div>
-        <div className="dsh-browser-annotator-panel__empty">{t('selections.empty')}</div>
-      </section>
+      <SelectionToolbar
+        mode={mode}
+        canPick={canPick}
+        t={t}
+        onToggle={toggleMode}
+        onClear={clearPicks}
+      />
+      <SelectionPanel
+        batch={batch}
+        screenshotIncluded={screenshotIncluded}
+        status={status}
+        t={t}
+        onComment={updateSelectionComment}
+        onRemove={removeItem}
+        onClear={clearAll}
+        onScreenshotChange={setScreenshotIncluded}
+      />
     </div>
   )
 }
