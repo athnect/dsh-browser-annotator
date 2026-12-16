@@ -580,4 +580,96 @@ export const STYLES = `
   white-space: nowrap;
   border: 0;
 }
+
+.dsh-browser-annotator-annotation-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--ba-border-1);
+  background: var(--ba-bg-1);
+}
+
+.dsh-browser-annotator-annotation-row__status {
+  margin-left: auto;
+  color: var(--ba-label-2);
+  font-size: 11px;
+}
+
+.dsh-browser-annotator-restore {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  max-width: 420px;
+  padding: 16px;
+  text-align: center;
+}
+
+.dsh-browser-annotator-restore__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.dsh-browser-annotator-restore__saved-title {
+  margin: 0;
+  font-weight: 500;
+}
+
+.dsh-browser-annotator-restore__url {
+  margin: 0;
+  color: var(--ba-label-2);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.dsh-browser-annotator-restore__actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.dsh-browser-annotator-legacy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  height: 100%;
+  padding: 20px;
+  color: var(--ba-label);
+  background: var(--ba-bg-base);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.dsh-browser-annotator-legacy__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.dsh-browser-annotator-legacy__body {
+  margin: 0;
+  max-width: 440px;
+  color: var(--ba-label-2);
+}
+
+.dsh-browser-annotator-legacy__actions {
+  display: flex;
+  gap: 6px;
+}
+
+.dsh-browser-annotator-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 `

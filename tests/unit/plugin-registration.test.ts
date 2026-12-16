@@ -60,6 +60,15 @@ function fakeContext() {
       return () => {}
     },
   }
+  const tabsSnapshot = [{ sessionId: 'session-1', tabId: 'tab-1' }]
+  const sidebarRight = {
+    mounted: { getSnapshot: () => 'session-1' },
+    isExpanded: () => true,
+    toggleExpanded: () => {},
+    focus: () => {},
+    openTab: () => {},
+    openTabs: { getSnapshot: () => tabsSnapshot },
+  }
   const effect = (callback: () => unknown, label: string) => {
     calls.effects.push(label)
     return callback()
@@ -84,6 +93,7 @@ function fakeContext() {
     effect,
     slots,
     sidebarRightTabs,
+    sidebarRight,
     sessions,
     fileUpload,
     inject(names: string[], callback: (ctx: unknown) => void) {
@@ -95,7 +105,7 @@ function fakeContext() {
 }
 
 describe('client plugin registration', () => {
-  it('registers the English dictionary, guide tab, and body slot when the bridge is present', () => {
+  it('shadows the built-in Browser body/title and registers the legacy notice', () => {
     const fake = fakeContext()
     const sandbox: Record<string, unknown> = {
       dshDesktop: {
@@ -116,9 +126,12 @@ describe('client plugin registration', () => {
       localeOrDicts: 'en',
     })
     expect((fake.calls.locale[0].dict as Record<string, string>)['tab.title']).toBe('Annotator')
-    expect((fake.calls.locale[0].dict as Record<string, string>)['guide.title']).toBe('Browser Annotator')
+    expect((fake.calls.locale[0].dict as Record<string, string>)['browser.title']).toBe('Browser')
+    expect((fake.calls.locale[0].dict as Record<string, string>)['legacy.title']).toBe('Annotator (legacy)')
 
-    expect(fake.calls.injections).toEqual([['sidebarRight', 'sidebarRightTabs', 'sessions', 'fileUpload']])
+    expect(fake.calls.injections).toEqual([
+      ['sidebarRight', 'sidebarRightTabs', 'sessions', 'fileUpload'],
+    ])
     expect(fake.calls.tabs).toHaveLength(1)
     const tab = fake.calls.tabs[0]
     expect(tab).toMatchObject({
@@ -127,26 +140,74 @@ describe('client plugin registration', () => {
       multiple: true,
       keepMounted: true,
     })
-    expect(tab.title()).toBe('Annotator')
-    expect(tab.guide).toHaveLength(1)
-    expect(tab.guide[0]).toMatchObject({ id: 'annotator', order: 40 })
-    expect(tab.guide[0].title()).toBe('Browser Annotator')
-    expect(tab.guide[0].description()).toBe('Pick elements or regions on a page and add them to the conversation.')
-    expect(typeof tab.guide[0].icon).toBe('function')
+    expect(tab.title()).toBe('Annotator (legacy)')
+    expect(tab.guide).toBeUndefined()
 
-    expect(fake.calls.slotInjections).toEqual(['sidebar.right.pane.tab'])
-    expect(fake.calls.slots).toHaveLength(1)
-    const registration = fake.calls.slots[0]
-    expect(registration.options).toMatchObject({
+    expect(fake.calls.slotInjections).toEqual([
+      'sidebar.right.pane.tab',
+      'sidebar.right.pane.tab.title',
+      'sidebar.right.pane.tab',
+    ])
+    expect(fake.calls.slots).toHaveLength(3)
+    const body = fake.calls.slots.find(
+      (entry) => entry.options.name === 'sidebar.right.pane.tab' && entry.options.key === '@deepseek-ai/dsh-client-ui-sidebar-browser',
+    )!
+    expect(body.options).toMatchObject({
       name: 'sidebar.right.pane.tab',
-      key: 'dsh-browser-annotator',
+      key: '@deepseek-ai/dsh-client-ui-sidebar-browser',
+      priority: -1,
       locale: 'dsh-browser-annotator',
     })
-    expect(typeof registration.component).toBe('function')
-    const injected = registration.options.inject()
-    expect(injected.t('tab.title')).toBe('Annotator')
+    expect(typeof body.component).toBe('function')
+    const injected = body.options.inject()
+    expect(injected.t('browser.title')).toBe('Browser')
     expect(injected.sessions).toBe(fake.sessions)
     expect(injected.fileUpload).toBe(fake.fileUpload)
+    expect(injected.isTabOpen('session-1', 'tab-1')).toBe(true)
+    expect(injected.isTabOpen('session-1', 'tab-2')).toBe(false)
+
+    const title = fake.calls.slots.find(
+      (entry) => entry.options.name === 'sidebar.right.pane.tab.title',
+    )!
+    expect(title.options).toMatchObject({
+      name: 'sidebar.right.pane.tab.title',
+      key: '@deepseek-ai/dsh-client-ui-sidebar-browser',
+      priority: -1,
+    })
+    expect(typeof title.component).toBe('function')
+
+    const legacy = fake.calls.slots.find(
+      (entry) => entry.options.name === 'sidebar.right.pane.tab' && entry.options.key === 'dsh-browser-annotator',
+    )!
+    expect(legacy.options).toMatchObject({
+      name: 'sidebar.right.pane.tab',
+      key: 'dsh-browser-annotator',
+      priority: -1,
+      locale: 'dsh-browser-annotator',
+    })
+    expect(typeof legacy.component).toBe('function')
+    expect(legacy.options.inject().t('legacy.title')).toBe('Annotator (legacy)')
+  })
+
+  it('continues registering the Browser takeover if the legacy tab type already exists', () => {
+    const fake = fakeContext()
+    fake.ctx.sidebarRightTabs.register = () => {
+      throw new Error('duplicate tab type')
+    }
+    const sandbox: Record<string, unknown> = {
+      dshDesktop: {
+        protocolVersion: 1,
+        browser: {
+          acquire: async () => ({ lease: 'lease', partition: 'partition' }),
+          release: async () => {},
+          onOpenRequested: () => () => {},
+        },
+      },
+    }
+    const plugin = loadClient(sandbox)
+    expect(() => plugin.apply(fake.ctx)).not.toThrow()
+    expect(fake.calls.slots).toHaveLength(3)
+    expect(fake.calls.slotInjections).toContain('sidebar.right.pane.tab.title')
   })
 
   it('registers nothing when the Desktop bridge is absent or incompatible', () => {

@@ -13,6 +13,7 @@ export interface BrowserBarProps {
   onBack(): void
   onForward(): void
   onReload(): void
+  onOpenExternal?: () => void
 }
 
 export function BrowserBar({
@@ -27,6 +28,7 @@ export function BrowserBar({
   onBack,
   onForward,
   onReload,
+  onOpenExternal,
 }: BrowserBarProps): React.ReactElement {
   return (
     <div className="dsh-browser-annotator-bar">
@@ -86,6 +88,16 @@ export function BrowserBar({
           {t('browser.go')}
         </button>
       </form>
+      <button
+        type="button"
+        className="dsh-browser-annotator-icon-button"
+        aria-label={t('browser.openExternal')}
+        title={t('browser.openExternal')}
+        disabled={disabled || onOpenExternal === undefined}
+        onClick={onOpenExternal}
+      >
+        {'\u2197'}
+      </button>
     </div>
   )
 }

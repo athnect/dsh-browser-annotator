@@ -1,11 +1,13 @@
-import { AnnotatorTab } from './AnnotatorTab'
+import { BrowserAnnotatorBody } from './BrowserAnnotatorBody'
+import { BrowserTitle } from './BrowserTitle'
+import { LegacyAnnotatorNotice } from './LegacyAnnotatorNotice'
 import { COPY, NS } from './copy'
 import { canUseDesktopBridge } from './guest-lease'
-import { IconAnnotator } from './icons'
 import type { DshClientContext, DshClientPlugin } from './dsh-types'
 
-const TAB_ID = 'dsh-browser-annotator'
-const TAB_KIND = 'browser-annotator'
+const BROWSER_ID = '@deepseek-ai/dsh-client-ui-sidebar-browser'
+const LEGACY_TAB_ID = 'dsh-browser-annotator'
+const LEGACY_TAB_KIND = 'browser-annotator'
 
 const plugin: DshClientPlugin = {
   inject: ['slots', 'locale'],
@@ -14,34 +16,66 @@ const plugin: DshClientPlugin = {
     const t = ctx.locale.bind(NS)
     ctx.effect(() => ctx.locale.register(NS, 'en', COPY), 'dsh-browser-annotator: dictionary')
     ctx.inject(['sidebarRight', 'sidebarRightTabs', 'sessions', 'fileUpload'], (deps) => {
-      const definition = {
-        id: TAB_ID,
-        kind: TAB_KIND,
-        multiple: true,
-        keepMounted: true,
-        title: () => t('tab.title'),
-        guide: [
-          {
-            id: 'annotator',
-            order: 40,
-            title: () => t('guide.title'),
-            description: () => t('guide.description'),
-            icon: IconAnnotator,
-          },
-        ],
-      }
-      deps.effect(() => deps.sidebarRightTabs.register(definition), 'dsh-browser-annotator: tab type')
+      const isTabOpen = (sessionId: string, tabId: string): boolean =>
+        deps.sidebarRight.openTabs
+          .getSnapshot()
+          .some((tab) => tab.sessionId === sessionId && tab.tabId === tabId)
+
       deps.slots.inject('sidebar.right.pane.tab', () =>
         deps.slots.register(
           {
             name: 'sidebar.right.pane.tab',
-            key: TAB_ID,
+            key: BROWSER_ID,
+            priority: -1,
             locale: NS,
-            inject: () => ({ t, sessions: deps.sessions, fileUpload: deps.fileUpload }),
+            inject: () => ({
+              t,
+              sessions: deps.sessions,
+              fileUpload: deps.fileUpload,
+              isTabOpen,
+            }),
           },
-          AnnotatorTab,
+          BrowserAnnotatorBody,
         ),
       )
+      deps.slots.inject('sidebar.right.pane.tab.title', () =>
+        deps.slots.register(
+          {
+            name: 'sidebar.right.pane.tab.title',
+            key: BROWSER_ID,
+            priority: -1,
+            locale: NS,
+          },
+          BrowserTitle,
+        ),
+      )
+      deps.slots.inject('sidebar.right.pane.tab', () =>
+        deps.slots.register(
+          {
+            name: 'sidebar.right.pane.tab',
+            key: LEGACY_TAB_ID,
+            priority: -1,
+            locale: NS,
+            inject: () => ({ t }),
+          },
+          LegacyAnnotatorNotice,
+        ),
+      )
+      try {
+        deps.effect(
+          () =>
+            deps.sidebarRightTabs.register({
+              id: LEGACY_TAB_ID,
+              kind: LEGACY_TAB_KIND,
+              multiple: true,
+              keepMounted: true,
+              title: () => t('legacy.title'),
+            }),
+          'dsh-browser-annotator: legacy tab type',
+        )
+      } catch {
+        // A hot update can briefly leave the old tab type registered; the notice still wins.
+      }
     })
   },
 }

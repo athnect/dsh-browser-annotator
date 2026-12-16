@@ -52,12 +52,15 @@ export interface TabActions {
     kind: string,
     options?: { params?: Record<string, unknown>; revealIfOpened?: boolean; replaceTab?: boolean },
   ) => void
+  close?: () => void
+  bindCommands?: (commands: { refresh?: () => void }) => (() => void) | void
 }
 
 export interface TabInfo {
   id: string
+  title?: string
   visible?: boolean
-  navigation?: { params?: Record<string, unknown> }
+  navigation?: { params?: Record<string, unknown>; revision?: number }
   actions?: TabActions
   signal?: AbortSignal
 }
@@ -71,7 +74,7 @@ export interface WorkspaceSnapshot {
 
 export type UseWorkspaces = (selector: (snapshot: WorkspaceSnapshot) => unknown) => unknown
 
-export interface AnnotatorTabProps {
+export interface BrowserTabProps {
   sessionId: string
   useTabInfo: UseTabInfo
   useWorkspaces?: UseWorkspaces
@@ -79,7 +82,10 @@ export interface AnnotatorTabProps {
   t: Translate
   sessions: SessionsService
   fileUpload: FileUploadService
+  isTabOpen?: (sessionId: string, tabId: string) => boolean
 }
+
+export type AnnotatorTabProps = BrowserTabProps
 
 export interface WebviewElement extends HTMLElement {
   loadURL(url: string): Promise<void>
@@ -99,7 +105,8 @@ export interface SlotRegistrationOptions {
   name: string
   key: string
   locale?: string
-  inject?: () => Record<string, unknown>
+  priority?: number
+  inject?: (...args: any[]) => Record<string, unknown>
 }
 
 export interface SlotRegistry {
@@ -129,6 +136,15 @@ export interface SidebarRightTabs {
   register(definition: TabDefinition): unknown
 }
 
+export interface SidebarRightService {
+  mounted: { getSnapshot(): string | undefined }
+  isExpanded(): boolean
+  toggleExpanded(): void
+  focus(tabId: string): void
+  openTab(kind: string, options?: { params?: Record<string, unknown>; revealIfOpened?: boolean }): void
+  openTabs: { getSnapshot(): Array<{ sessionId: string; tabId: string }> }
+}
+
 export interface LocaleService {
   bind(ns: string): Translate
   register(ns: string, locale: string, dict: Record<string, string>): () => void
@@ -140,6 +156,7 @@ export interface DshClientContext {
   inject(names: readonly string[], callback: (deps: DshClientContext) => void): unknown
   slots: SlotRegistry
   sidebarRightTabs: SidebarRightTabs
+  sidebarRight: SidebarRightService
   sessions: SessionsService
   fileUpload: FileUploadService
 }
