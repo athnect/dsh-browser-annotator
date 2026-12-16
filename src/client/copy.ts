@@ -62,6 +62,8 @@ export const COPY = {
   'send.pageOnly': 'Screenshot covers the current page only.',
   'send.selectionLabel': 'Page selection',
   'send.untitledPage': 'Untitled page',
+  'send.quoteBodyOne': '1 item',
+  'send.quoteBodyMany': '{count} items',
 } as const
 
 export type CopyKey = keyof typeof COPY

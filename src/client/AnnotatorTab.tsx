@@ -7,6 +7,13 @@ import { BrowserBar } from './BrowserBar'
 import { SelectionPanel, type SelectionStatus } from './SelectionPanel'
 import { SelectionToolbar } from './SelectionToolbar'
 import { STYLES } from './styles'
+import {
+  addToPrompt,
+  blobFromPngDataUrl,
+  sendToSession,
+  type AddPromptResult,
+  type SendFailure,
+} from './delivery'
 import { GuestLeaseSession, desktopBridge, storageAccountFor } from './guest-lease'
 import {
   addSelection,
@@ -17,7 +24,7 @@ import {
   setComment as changeComment,
   type SelectionBatch,
 } from './selection-state'
-import type { AnnotatorTabProps, WebviewElement } from './dsh-types'
+import type { AnnotatorTabProps, Translate, WebviewElement } from './dsh-types'
 
 type GuestState = 'acquiring' | 'ready' | 'failed' | 'unsupported'
 
@@ -68,8 +75,24 @@ function createSelectionId(): string {
   return `selection-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 }
 
+function addFailureText(reason: Exclude<AddPromptResult, { ok: true }>['reason'], t: Translate): string {
+  if (reason === 'empty') return t('send.empty')
+  if (reason === 'context-too-large') return t('send.tooLarge')
+  if (reason === 'insert-unavailable') return t('send.composerUnavailable')
+  return t('send.addRejected')
+}
+
+function sendFailureText(reason: SendFailure, t: Translate): string {
+  if (reason === 'empty') return t('send.empty')
+  if (reason === 'context-too-large') return t('send.tooLarge')
+  if (reason === 'session-unavailable') return t('send.sessionUnavailable')
+  if (reason === 'capture-failed') return t('send.captureFailed')
+  if (reason === 'upload-failed') return t('send.uploadFailed')
+  return t('send.sendFailed')
+}
+
 export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
-  const { sessionId, useTabInfo, useWorkspaces, t } = props
+  const { sessionId, useTabInfo, useWorkspaces, inputActions, t, sessions, fileUpload } = props
   const { tab } = useTabInfo()
 
   const initialRawRef = React.useRef<string | undefined>(undefined)
@@ -97,6 +120,7 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
   const [batch, setBatch] = React.useState<SelectionBatch>(() => emptyBatch())
   const [screenshotIncluded, setScreenshotIncluded] = React.useState(false)
   const [status, setStatus] = React.useState<SelectionStatus | null>(null)
+  const [working, setWorking] = React.useState(false)
 
   const hostRef = React.useRef<HTMLDivElement | null>(null)
   const webviewRef = React.useRef<WebviewElement | null>(null)
@@ -533,7 +557,83 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
     setStatus(null)
   }
 
+  const finishSuccess = (messageKey: 'send.added' | 'send.sent'): void => {
+    const next = clearBatch(batchRef.current)
+    batchRef.current = next
+    setBatch(next)
+    setScreenshotIncluded(false)
+    setStatus({ text: tRef.current(messageKey), tone: 'success' })
+  }
+
+  const handleAddToPrompt = (): void => {
+    if (working) return
+    const result = addToPrompt(batchRef.current.items, inputActions)
+    if (result.ok) {
+      finishSuccess('send.added')
+    } else {
+      setStatus({ text: addFailureText(result.reason, tRef.current), tone: 'error' })
+    }
+  }
+
+  const handleSendNow = async (): Promise<void> => {
+    if (working) return
+    if (batchRef.current.items.length === 0) {
+      setStatus({ text: tRef.current('send.empty'), tone: 'error' })
+      return
+    }
+    setWorking(true)
+    setStatus(null)
+    try {
+      const view = webviewRef.current
+      const pageUrl = currentUrlRef.current
+      if (modeRef.current !== null) {
+        modeRef.current = null
+        setMode(null)
+      }
+      if (view !== null && agentReadyRef.current) {
+        await runAgentCommand(view, AGENT_DISARM)
+        await runAgentCommand(view, AGENT_SET_MARKS(marksForUrl(batchRef.current, currentUrlRef.current)))
+        await delay(70)
+      }
+      const result = await sendToSession({
+        items: batchRef.current.items,
+        currentPageUrl: pageUrl,
+        sessionId,
+        session: sessions.binding(sessionId)?.session,
+        fileUpload,
+        includeScreenshot: screenshotIncluded,
+        captureScreenshot: screenshotIncluded
+          ? async (): Promise<Blob | undefined> => {
+              if (view === null) return undefined
+              try {
+                const image = await view.capturePage()
+                const dataUrl =
+                  image !== null && image !== undefined && typeof image.toDataURL === 'function'
+                    ? image.toDataURL()
+                    : ''
+                if (typeof dataUrl !== 'string' || dataUrl === '') return undefined
+                return blobFromPngDataUrl(dataUrl)
+              } catch {
+                return undefined
+              }
+            }
+          : undefined,
+        signal: tab.signal,
+      })
+      if (result.ok) {
+        finishSuccess('send.sent')
+      } else {
+        setStatus({ text: sendFailureText(result.reason, tRef.current), tone: 'error' })
+      }
+    } catch {
+      setStatus({ text: tRef.current('send.sendFailed'), tone: 'error' })
+    } finally {
+      setWorking(false)
+    }
+  }
+
   const canPick = guest === 'ready' && agentReady && currentUrl !== '' && normalizeHttpUrl(currentUrl).ok
+  const hasOtherPages = batch.items.some((item) => item.page.url !== currentUrl)
   const barDisabled = guest === 'unsupported'
   const showEmptyState = guest === 'ready' && currentUrl === '' && !loading
 
@@ -599,12 +699,16 @@ export function AnnotatorTab(props: AnnotatorTabProps): React.ReactElement {
       <SelectionPanel
         batch={batch}
         screenshotIncluded={screenshotIncluded}
+        hasOtherPages={hasOtherPages}
         status={status}
+        busy={working}
         t={t}
         onComment={updateSelectionComment}
         onRemove={removeItem}
         onClear={clearAll}
         onScreenshotChange={setScreenshotIncluded}
+        onAddToPrompt={inputActions === undefined ? undefined : handleAddToPrompt}
+        onSendNow={handleSendNow}
       />
     </div>
   )

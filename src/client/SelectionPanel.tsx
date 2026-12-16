@@ -11,6 +11,7 @@ export interface SelectionStatus {
 export interface SelectionPanelProps {
   batch: SelectionBatch
   screenshotIncluded: boolean
+  hasOtherPages?: boolean
   status?: SelectionStatus | null
   busy?: boolean
   t: Translate
@@ -93,6 +94,7 @@ function SelectionCard({ item, busy, t, onComment, onRemove }: SelectionCardProp
 export function SelectionPanel({
   batch,
   screenshotIncluded,
+  hasOtherPages,
   status,
   busy: busyProp,
   t,
@@ -164,7 +166,11 @@ export function SelectionPanel({
             />
             {t('send.screenshot')}
           </label>
-          <span className="dsh-browser-annotator-footer-hint">{t('send.screenshotHint')}</span>
+          <span className="dsh-browser-annotator-footer-hint">
+            {screenshotIncluded && hasOtherPages === true
+              ? `${t('send.pageOnly')} ${t('send.screenshotHint')}`
+              : t('send.screenshotHint')}
+          </span>
         </div>
         <div className="dsh-browser-annotator-actions">
           <button
