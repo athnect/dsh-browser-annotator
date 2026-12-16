@@ -4,9 +4,10 @@
 
 | Version | Supported |
 | --- | --- |
-| 0.1.x | Yes |
+| 0.2.x | Yes |
+| 0.1.x | No |
 
-Browser Annotator targets DSH Desktop 0.3.x and requires the Desktop guest-lease browser bridge at protocol version `1`.
+Browser Annotator targets DSH Desktop 0.3.x and requires the Desktop guest-lease browser bridge at protocol version `1`. Version 0.2 adds a Host row, a local same-origin bridge, and agent browser tools; 0.1 was client-only and is superseded.
 
 ## Reporting a vulnerability
 
@@ -23,19 +24,29 @@ Do not include page content, cookies, credentials, access tokens, or other secre
 
 ## Scope
 
-Browser Annotator is a local-only DSH Desktop plugin. It has no server, listener, proxy, custom Host route, runtime network API, telemetry, or update check.
+Browser Annotator is a local DSH Desktop plugin. It has no external server, external listener, proxy, telemetry, update check, remote asset, native helper, runtime dependency, or install script.
+
+Its one network surface is a same-origin bridge registered on DSH's existing Host web server:
+
+- `GET /dsh-browser-annotator/bridge/events` — server-sent events carrying browser commands and cancellations to the connected DSH window.
+- `POST /dsh-browser-annotator/bridge/reply` — bounded JSON replies from that window.
+
+Both routes use DSH's default route authentication and request-trust fence and are never registered with authentication disabled. No CORS headers are sent. The `Origin` header is checked when present against the Host origin or `dsh-app://app`; DSH Desktop forwards relative application requests to the Host under the authenticated session and strips `Origin`. No `Referer` check is used. Reply bodies are capped at 1 MiB, pending bridge commands at 8, and command/result schemas are validated strictly.
 
 Relevant security properties:
 
-- plugin code makes no plugin-originated network requests;
-- page content is treated as untrusted evidence and is never rendered as HTML in the DSH UI;
-- the plugin does not read cookies, storage, headers, credentials, or form values;
-- screenshots are opt-in, captured only from the plugin's own webview on **Send now**, and uploaded through DSH's existing attachment upload;
-- model-facing URLs replace query values and non-route fragments with redacted forms;
-- the page agent runs only in a webview opened by an Annotator tab;
-- the plugin depends on a DSH Desktop browser capability that is not documented as a public plugin API; users should keep DSH Desktop current and report bridge-related issues with the DSH version included.
+- **No external network.** The Web Client bridge uses `fetch` and `EventSource` only for its two relative bridge routes. The Host bridge does not fetch outbound. Page network activity happens inside DSH's browser guest, and screenshots use DSH's existing image upload only after the user chooses **Send now**.
+- **No arbitrary page scripting tool.** Agent tools target snapshot refs (`e1`, `e2`, ...) and viewport rectangles. There is no CSS selector, JavaScript evaluation, cookie, storage, header, credential, download, file chooser, or form-value tool.
+- **Bounded page exposure.** Snapshots enumerate only visible semantic/interactive candidates and open shadow roots. Hidden, `aria-hidden`, `inert`, CSS-hidden, zero-area, overlay-host, password, file, and hidden input elements are excluded. Names, text, titles, URLs, and excerpts are redacted and bounded. Password and file inputs are never issued a ref.
+- **Untrusted page content.** Page-derived tool output is labeled as untrusted evidence, and page values are bounded by the snapshot and annotation limits. User comments are JSON-quoted as user text. The plugin does not render page content as HTML in the DSH UI.
+- **Bridge validation.** Commands, replies, tool arguments, tool results, and agent run results pass strict schemas. Invalid, oversized, unknown, duplicate, or cross-origin traffic is rejected. The bridge is in-memory only and is not exposed to page scripts.
+- **Guest isolation.** Page scripts run in the sandboxed DSH browser guest; DSH blocks navigation to the application origin, so page content cannot reach the bridge or Host routes. Agent commands target a snapshot ref; click/type fallbacks run in that guest.
+- **Page content is not read wholesale.** Cookies, storage, headers, credentials, and form values are not read. Secret-looking tokens and assignments are redacted from page text, titles, URLs, and excerpts. Model-facing URLs replace query values and non-route fragments with redacted forms.
+- **Screenshots are user-only and opt-in.** A screenshot is captured only from the plugin's own webview when the user checks **Include screenshot** and chooses **Send now**, then uploaded through DSH's existing attachment upload for that session. Agent tools cannot capture screenshots, add prompt quotes, or send messages.
+- **Tool actions are visible and policy-bound.** Agent commands reveal and focus the target Browser tab before acting; they do not silently operate on a background session. No plugin-level approval gate is added; mutating tools are ordinary tools under DSH's composed approval policy. A permissive policy such as approval `never` runs them without per-call prompts. No tool bypasses DSH authorization or guest policy.
+- **Bounded saved state.** Address/title checkpoints and the title store are not credentials; checkpoints live in `localStorage` under a per-session/tab key, contain only a URL and title, and are removed when the tab is confirmed gone from the sidebar inventory.
 
-Out of scope for this repository: vulnerabilities in DSH Desktop itself, in a page the user chooses to open, or in third-party dependencies of the user's DSH profile. Report those to the relevant vendor or DSH maintainers.
+Out of scope for this repository: vulnerabilities in DSH Desktop itself, in a page the user chooses to open, in DSH's own plugin runtime or approval configuration, or in third-party dependencies of the user's DSH profile. Report those to the relevant vendor or DSH maintainers.
 
 ## Disclosure
 

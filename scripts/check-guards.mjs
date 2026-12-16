@@ -43,6 +43,8 @@ const REQUIRED_FILES = [
   'docs/assets/design-preview.html',
   'docs/assets/design-preview.png',
   'docs/superpowers/specs/2026-12-16-dsh-browser-annotator-design.md',
+  'docs/superpowers/specs/2026-12-16-internal-browser-annotator-design.md',
+  'docs/superpowers/plans/2026-12-16-internal-browser-annotator.md',
 ]
 
 function listRepositoryFiles() {

@@ -1,7 +1,7 @@
 {
   "name": "dsh-browser-annotator",
-  "version": "0.1.0",
-  "description": "Select elements and regions on a web page and add them to a DeepSeek Harness conversation.",
+  "version": "0.2.0",
+  "description": "Annotate web pages inside DeepSeek Harness's built-in Browser and expose browser and annotation tools to agents.",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -17,7 +17,9 @@
     "dsh",
     "dsh-plugin",
     "browser",
-    "annotations"
+    "annotations",
+    "browser-tools",
+    "agent-tools"
   ],
   "engines": {
     "node": ">=24.15.0",
