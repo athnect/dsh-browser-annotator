@@ -40,6 +40,13 @@ function truncateMarked(value: string, max: number): string {
   return `${text.slice(0, max)} ... [truncated]`
 }
 
+function quoteUserComment(comment: string): string {
+  if (comment === '') return '(none)'
+  return JSON.stringify(comment)
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029')
+}
+
 function pageText(value: string | undefined, config: RenderConfig): string | undefined {
   if (value === undefined) return undefined
   const text = config.truncatePageText ? truncateMarked(value, LIMITS.reducedTextLength) : oneLine(value)
@@ -113,7 +120,7 @@ function renderItem(item: PendingSelection, config: RenderConfig): string {
   if (item.element !== undefined) lines.push(...renderElement(item.element, config))
   if (item.region !== undefined) lines.push(...renderRegion(item.region, config))
 
-  lines.push(`User comment: ${item.comment === '' ? '(none)' : item.comment}`)
+  lines.push(`User comment: ${quoteUserComment(item.comment)}`)
   return lines.join('\n')
 }
 

@@ -58,7 +58,7 @@ The tab keeps its page, guest lease, and pending batch while it is hidden or the
 - **Local-only plugin code.** There is no plugin server, proxy, listener, custom Host route, subprocess, telemetry, update check, remote font, CDN asset, or runtime dependency.
 - **No extra network APIs.** The plugin does not call `fetch`, XHR, WebSocket, EventSource, beacons, or remote URLs. The page's own network activity happens inside DSH's browser guest.
 - **No hidden content reads.** The plugin does not read cookies, storage, headers, credentials, or form values. Password and form input values are excluded from the DOM excerpt and context.
-- **Untrusted page content.** Page details are labeled as untrusted evidence, and page-derived values are flattened so they cannot create new metadata fields. User comments are labeled as user text.
+- **Untrusted page content.** Page details are labeled as untrusted evidence, and page-derived values are flattened so they cannot create new metadata fields. User comments are JSON-quoted as user text.
 - **Model-facing URLs are redacted.** Scheme, host, port, and path are kept. Query values become `redacted`; hash-route fragments are kept with the same query rule; other fragments are omitted.
 - **Opt-in screenshot.** A screenshot is captured only when you check **Include screenshot** and choose **Send now**, and it is uploaded through DSH's existing attachment upload for that session.
 

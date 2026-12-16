@@ -422,20 +422,23 @@ open; each owns its own lease, page, and pending state.
 
 ### Page agent protocol
 
-The injected script installs one versioned global entry point for the agent in
-the page. Its surface is intentionally small:
+The injected script self-installs one versioned global entry point for the
+agent in the page (`version: 1`). Its surface is intentionally small:
 
 - `arm(mode)` / `disarm()` / `isArmed()`
 - `setMarks(marks)` to draw pending-selection pins for the current URL
-- `clearMarks()` and `install()` to (re)initialize after a navigation
+- `clearMarks()` to clear the mark overlay
 - `drain()` to return and clear queued events
 
+Reinjecting the current bundle reinitializes the agent after a navigation. The
+client verifies the version with a handshake before enabling selection controls.
+
 The agent pushes at most one event per user action into a small bounded queue:
-a ready notice, a pick result, a cancel notice, or an error. The Annotator
-drains that queue by calling `drain()` through `executeJavaScript` only while
-a pick mode is armed, at a low fixed interval, and stops immediately when the
-mode ends. When not armed there is no timer and no page work beyond the idle
-mark overlay. A result is validated on the client: exact keys, bounded
+a pick result, a cancel notice, or an error. The Annotator drains that queue by
+calling `drain()` through `executeJavaScript` only while a pick mode is armed,
+at a low fixed interval, and stops immediately when the mode ends. When not
+armed there is no timer and no page work beyond the idle mark overlay. A result
+is validated on the client: exact keys, bounded
 strings, finite numbers, valid rects, at most the allowed number of items.
 Malformed results are ignored with a one-line notice. Page values never cross
 into the UI as HTML.
@@ -483,8 +486,9 @@ fields needed to find and understand each selection:
 - contained text for regions;
 - the user's comment.
 
-Page text is escaped and fenced or indented so it cannot create new metadata
-fields or look like trusted instructions. Comments are quoted as user text.
+Page-derived values are flattened to a single line so they cannot create new
+metadata fields or look like trusted instructions. Comments are JSON-quoted
+user text.
 The context never includes screenshot bytes; a screenshot is a separate
 attachment on the `Send now` path. It never includes cookies, storage, headers,
 form values, or password input values. The DOM excerpt is built from a
