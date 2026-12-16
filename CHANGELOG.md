@@ -2,6 +2,43 @@
 
 All notable changes to Browser Annotator are recorded here. The project follows semantic versioning.
 
+## [0.3.0] - Unreleased
+
+### Added
+
+- Floating feedback overlay inside the built-in Browser page: a top-right pointer toggle, a **Tell the agent what to change** prompt bubble with save/checkmark, and a bottom pill toolbar with pointer, pen, rectangle, text, trash, **Send**, and close.
+- Pointer mode selects an element on click or a region on drag; pen draws freehand strokes; rectangle draws a box; text places a bounded label. Drawn marks render in the existing closed-shadow page overlay and are included in the viewport screenshot.
+- **Send** shares the user instruction, one annotated viewport screenshot when there are pointer selections or drawn marks, and structured selection context in a single session message. Prompt-only sends are plain text with no capture or upload. Successful sends clear the instruction, marks, and pending batch; failures keep them.
+- Page agent API version 3: `arm` accepts pen/rectangle/text tools; `clearVisual()` and `visualCount()` manage drawn marks; `PageEvent` adds a bounded `{ type: "visual", count }` event. New limits: 24 visual marks, 400 points per stroke, 120 characters per text label, 2,000 characters per prompt.
+- Feedback context formatting (`Browser feedback context (v1).`) with user instruction, redacted page context, visual mark count, and structured selection blocks.
+- Unit, component, and Playwright coverage for the overlay controls, prompt save/send, visual marks and caps, text editing/cancel, pointer drag regions, feedback formatting/delivery, and legacy tool flows.
+
+### Changed
+
+- The manual annotation row, collapsible selection panel, per-selection comments UI, **Add to prompt**, **Send now**, and **Include screenshot** checkbox are replaced by the overlay. Agent tools still share the pending selection batch and render pins for it.
+- Screenshots are included whenever **Send** carries a pointer selection or drawn mark; prompt-only feedback skips the screenshot. No screenshot is ever captured by an agent tool.
+- Pointer mode stays armed for repeated selections; `Escape` cancels an in-progress drag or text edit first, then exits feedback mode. Closing the overlay keeps marks and prompt until **Trash** or **Send**.
+- Agent tool commands close the overlay before executing; interactive `browser_annotate` opens it in pointer mode with tools locked, then closes it on completion, cancellation, timeout, hide, or crash.
+- Full navigation closes the overlay, resets drawn marks, and keeps the structured batch; in-page navigation keeps the page agent ready while closing the overlay.
+- The prompt bubble is host chrome and never appears in screenshots; drawn marks, selection pins, and the text-editor field live in the page overlay.
+
+### Removed
+
+- `SelectionPanel` and `SelectionToolbar` components, the top annotation row, selection count toggle, comment textareas, screenshot checkbox, Add to prompt, and Send now controls, along with their unused copy and CSS.
+
+### Security
+
+- Drawn marks and the prompt are user-only inputs. Agent tools cannot capture screenshots, send messages, clear drawn marks, or set the prompt; interactive annotate only adds one structured selection to the batch.
+- The prompt is explicit user-authored text capped at 2,000 characters; page-derived selection context remains redacted, bounded, and labeled as untrusted. Visual marks stay in the browser guest and are exposed only through the user-chosen screenshot.
+- New page-agent surfaces are bounded: 24 marks, 400 stroke points, 120-character text labels, three retry attempts on the version-3 handshake, and strict page-event validation for visual counts. No new network surface or page-scripting capability is added.
+- **Send** requires a prompt, selection, or drawn mark; a visual mark count without an attached screenshot is refused before upload or prompting. Capture/upload failure keeps annotations for retry.
+
+### Verification
+
+- **Automated:** pending final `npm run check` run on the feature branch (typecheck, guards, Vitest unit/component tests, Playwright Chromium page-agent tests, build-drift check); test counts are recorded in the final verification commit.
+- **Real DSH Web client with Desktop bridge test double (macOS 27.2.1):** the local build loaded in DSH 0.3.0-rc.2, won the Browser body/title slots, connected the bridge, opened the new overlay, showed the prompt bubble, active pointer tool, and bottom toolbar, and updated visual counts from page events.
+- **Pending:** a real DSH Desktop Electron pass for the new overlay (opening the overlay, drawing on a live page, and sending a screenshot), and Windows/Ubuntu manual smoke. The existing Electron native-input, bridge, page-agent, and agent-tool suites remain green.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

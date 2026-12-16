@@ -4,10 +4,11 @@
 
 | Version | Supported |
 | --- | --- |
+| 0.3.x | Yes |
 | 0.2.x | Yes |
 | 0.1.x | No |
 
-Browser Annotator targets DSH Desktop 0.3.x and requires the Desktop guest-lease browser bridge at protocol version `1`. Version 0.2 adds a Host row, a local same-origin bridge, and agent browser tools; 0.1 was client-only and is superseded.
+Browser Annotator targets DSH Desktop 0.3.x and requires the Desktop guest-lease browser bridge at protocol version `1`. Version 0.3 adds the floating feedback overlay and visual annotations; version 0.2 added the Host row, local same-origin bridge, and agent browser tools; 0.1 was client-only and is superseded.
 
 ## Reporting a vulnerability
 
@@ -35,14 +36,14 @@ Both routes use DSH's default route authentication and request-trust fence and a
 
 Relevant security properties:
 
-- **No external network.** The Web Client bridge uses `fetch` and `EventSource` only for its two relative bridge routes. The Host bridge does not fetch outbound. Page network activity happens inside DSH's browser guest, and screenshots use DSH's existing image upload only after the user chooses **Send now**.
+- **No external network.** The Web Client bridge uses `fetch` and `EventSource` only for its two relative bridge routes. The Host bridge does not fetch outbound. Page network activity happens inside DSH's browser guest, and screenshots use DSH's existing image upload only after the user chooses **Send**.
 - **No arbitrary page scripting tool.** Agent tools target snapshot refs (`e1`, `e2`, ...) and viewport rectangles. There is no CSS selector, JavaScript evaluation, cookie, storage, header, credential, download, file chooser, or form-value tool.
 - **Bounded page exposure.** Snapshots enumerate only visible semantic/interactive candidates and open shadow roots. Hidden, `aria-hidden`, `inert`, CSS-hidden, zero-area, overlay-host, password, file, and hidden input elements are excluded. Names, text, titles, URLs, and excerpts are redacted and bounded. Password and file inputs are never issued a ref.
 - **Untrusted page content.** Page-derived tool output is labeled as untrusted evidence, and page values are bounded by the snapshot and annotation limits. User comments are JSON-quoted as user text. The plugin does not render page content as HTML in the DSH UI.
 - **Bridge validation.** Commands, replies, tool arguments, tool results, and agent run results pass strict schemas. Invalid, oversized, unknown, duplicate, or cross-origin traffic is rejected. The bridge is in-memory only and is not exposed to page scripts.
 - **Guest isolation.** Page scripts run in the sandboxed DSH browser guest; DSH blocks navigation to the application origin, so page content cannot reach the bridge or Host routes. Agent commands target a snapshot ref; click/type fallbacks run in that guest.
 - **Page content is not read wholesale.** Cookies, storage, headers, credentials, and form values are not read. Secret-looking tokens and assignments are redacted from page text, titles, roles, URLs, and excerpts. Model-facing URLs in snapshot, annotation, and other non-navigation context replace query values and non-route fragments with redacted forms; `browser_navigate` returns the observed page URL after navigation so the agent can see where it landed.
-- **Screenshots are user-only and opt-in.** A screenshot is captured only from the plugin's own webview when the user checks **Include screenshot** and chooses **Send now**, then uploaded through DSH's existing attachment upload for that session. Agent tools cannot capture screenshots, add prompt quotes, or send messages.
+- **Screenshots are user-only.** A screenshot is captured only from the plugin's own webview when the user chooses **Send** while the page has a pointer selection or drawn mark, then uploaded through DSH's existing attachment upload for that session. Prompt-only sends are text-only. Agent tools cannot capture screenshots, set the prompt, clear drawn marks, or send messages.
 - **Tool actions are visible and policy-bound.** Agent commands reveal and focus the target Browser tab before acting; they do not silently operate on a background session. No plugin-level approval gate is added; mutating tools are ordinary tools under DSH's composed approval policy. A permissive policy such as approval `never` runs them without per-call prompts. No tool bypasses DSH authorization or guest policy.
 - **Bounded saved state.** Address/title checkpoints and the title store are not credentials; checkpoints live in `localStorage` under a per-session/tab key, contain only a URL and title, and are removed when the tab is confirmed gone from the sidebar inventory.
 

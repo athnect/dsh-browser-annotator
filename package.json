@@ -1,6 +1,6 @@
 {
   "name": "dsh-browser-annotator",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Annotate web pages inside DeepSeek Harness's built-in Browser and expose browser and annotation tools to agents.",
   "license": "MIT",
   "type": "module",

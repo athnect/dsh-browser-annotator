@@ -25,7 +25,7 @@ function addSvg<K extends keyof SVGElementTagNameMap>(
   tag: K,
   attributes: Record<string, string | number>,
 ): SVGElementTagNameMap[K] {
-  const element = document.createElementNS(SVG_NS, tag)
+  const element = document.createElementNS(SVG_NS, tag) as SVGElementTagNameMap[K]
   for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, String(value))
   parent.appendChild(element)
   return element
@@ -84,7 +84,7 @@ export class Overlay {
 
     const shadow = this.host.attachShadow({ mode: 'closed' })
 
-    this.visualLayer = document.createElementNS(SVG_NS, 'svg')
+    this.visualLayer = document.createElementNS(SVG_NS, 'svg') as SVGSVGElement
     this.visualLayer.setAttribute('aria-hidden', 'true')
     this.visualLayer.style.position = 'absolute'
     this.visualLayer.style.top = '0'

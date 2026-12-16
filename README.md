@@ -1,6 +1,6 @@
 # Browser Annotator for DeepSeek Harness Desktop
 
-Browser Annotator is a local-only plugin for DeepSeek Harness (DSH) Desktop. It puts annotation controls inside DSH's built-in **Browser** tab, and exposes the same browser and annotation capabilities to the agent through eight Claude-Code-style tools. Manual selections and agent annotations share one pending batch, one selection schema, and one context formatter.
+Browser Annotator is a local-only plugin for DeepSeek Harness (DSH) Desktop. It adds a floating visual-feedback overlay to DSH's built-in **Browser** tab: point at elements or regions, draw or type on the page, and tell the agent what to change. The same Browser and annotation capabilities are exposed to the agent through eight Claude-Code-style tools. Manual pointer selections and agent annotations share one pending batch, one selection schema, and one context formatter.
 
 Browser Annotator is a community plugin. It is not an official DeepSeek product.
 
@@ -9,7 +9,9 @@ Browser Annotator is a community plugin. It is not an official DeepSeek product.
 ## What it does
 
 - Replaces the built-in Browser body and title through DSH slots while keeping the Browser guide entry, `browser` tab kind, `browser.new` shortcut, layout, and `keepMounted` behavior. Disable the plugin and the built-in Browser is back.
-- Adds an annotation row and a collapsible selection panel to the Browser tab: navigation, address bar, open externally, **Pick element**, **Pick region**, **Stop picking**, selection count, comments, marks, **Add to prompt**, **Send now**, and an opt-in viewport screenshot.
+- Adds a floating feedback overlay inside the Browser page: a top-right pointer toggle, a **Tell the agent what to change** prompt bubble, and a bottom toolbar with pointer, pen, rectangle, text, trash, **Send**, and close controls.
+- Pointer mode selects an element on click or a region on drag; pen draws freehand strokes; rectangle draws a box; text places a short label. **Send** shares the prompt, an annotated screenshot, and any structured selections with the current session.
+- Keeps the existing structured selection batch for agent tools: pins from agent annotations and pointer selections appear on the page, and `browser_annotations` still lists, removes, or clears them.
 - Preserves navigation, history, reload, approved popups, page title, the tab refresh command, hide/show behavior, and address/title restore.
 - Registers eight Host tools for the agent: `browser_navigate`, `browser_snapshot`, `browser_annotate`, `browser_annotations`, `browser_click`, `browser_type`, `browser_press_key`, and `browser_scroll`.
 - Serves a local same-origin bridge on DSH's existing Host web server so the tools can drive the Browser tab you are looking at. No external network, telemetry, remote assets, runtime dependencies, or install scripts are added.
@@ -32,10 +34,10 @@ From a DSH build with the plugin CLI:
 dsh plugin --profile desktop add github:athnect/dsh-browser-annotator
 ```
 
-To pin this release:
+To pin this version (once its release tag is published):
 
 ```sh
-dsh plugin --profile desktop add github:athnect/dsh-browser-annotator#v0.2.0
+dsh plugin --profile desktop add github:athnect/dsh-browser-annotator#v0.3.0
 ```
 
 If your DSH build installs plugins through its plugin manager, add the same target to the desktop profile. Restart or reload DSH Desktop if the Browser changes do not appear immediately.
@@ -47,15 +49,15 @@ After installing, open or reload a session and open the built-in **Browser** tab
 ## Manual workflow
 
 1. Open the built-in **Browser** tab, enter an `http://` or `https://` address, or a bare host such as `example.com`, and press **Go**.
-2. Use **Pick element** or **Pick region** on the page. Picking stays active after a selection so you can pick more; it stops when you choose **Stop picking**, press `Escape`, hide the tab, or navigate.
-3. Open the count button in the annotation row to show the selection panel. Add a comment to each item if useful.
-4. Choose **Add to prompt** to quote the batch into the composer draft, or **Send now** to send one user message through DSH's session prompt API.
-5. Check **Include screenshot** before **Send now** to attach one viewport screenshot of the current page. Screenshots are off by default and are never taken by agent tools.
+2. Click the circular pointer button at the top-right of the page to open the feedback overlay. Pointer mode is active first: click an element or drag a region. Choose the pen, rectangle, or text tool from the bottom toolbar to draw on the page.
+3. Type the change request in the **Tell the agent what to change** bubble. The checkmark or `Enter` saves the instruction; **Send** shares it with the current session.
+4. **Send** attaches one viewport screenshot whenever there is a pointer selection or drawn mark, and includes the prompt plus structured selection context. A prompt with no annotations is sent as plain text. The screenshot is never captured by an agent tool.
+5. **Trash** clears drawn marks and pending selections; the prompt stays until you clear or send it. **Close** (or the top-right toggle) exits feedback mode; marks remain visible and return when you reopen the overlay. Press `Escape` in the toolbar or page to exit too.
 6. Use **Open externally** in the navigation row to open the current page in the system browser, like the built-in Browser control.
 
-The annotation row also shows page readiness and agent-requested pick state. When the page agent cannot start, the Browser reports a specific reason (`executeJavaScript-unavailable`, `executeJavaScript-timeout`, `page-error`, or `handshake-failed`) with a **Retry** action.
+When the page agent cannot start, the Browser reports a specific reason (`executeJavaScript-unavailable`, `executeJavaScript-timeout`, `page-error`, or `handshake-failed`) with a **Retry** action.
 
-The tab keeps its page, guest lease, marks, and pending batch while hidden or while the sidebar is collapsed. A hidden tab disarms picking. Closing the tab releases the lease, removes its bridge registration, and discards the batch.
+The tab keeps its page, guest lease, marks, and pending batch while hidden or while the sidebar is collapsed. A hidden tab closes the overlay and disarms tools. Closing the tab releases the lease, removes its bridge registration, and discards pending state.
 
 ## Agent tools
 
@@ -79,11 +81,11 @@ Typical flow:
 3. Refs expire on the next snapshot or navigation. Take a new snapshot before using a ref again.
 4. Call `browser_annotations` to inspect or trim the pending batch.
 
-Interactive annotation: call `browser_annotate` without a `target`. The tool waits for you to pick in the Browser tab (up to 120 seconds), adds the pick to the same pending batch as manual selections, and returns it. Press `Escape` or cancel the tool call to end the wait. Annotation text you type in the panel is visible to the agent only after the tool returns or the agent lists annotations.
+Interactive annotation: call `browser_annotate` without a `target`. The tool opens the feedback overlay, waits for you to pick in the Browser tab (up to 120 seconds), adds the pick to the same pending batch as manual selections, and returns it. Press `Escape`, choose the close control, or cancel the tool call to end the wait. Annotation text you type in the prompt bubble is visible to the agent only after you send it or the agent lists annotations.
 
-Agent annotations join the same pending batch as manual picks. Tools never choose **Add to prompt** or **Send now**, never send messages, and never add a composer quote. Those stay user-only.
+Agent annotations join the same pending batch as manual pointer picks. Tools never send messages, capture screenshots, press **Send**, or clear drawn marks; those stay user-only.
 
-The Web Client displays these tools with DSH's generic tool card. Version 0.2 adds no custom `tool.call.toolview` cards.
+The Web Client displays these tools with DSH's generic tool card. Version 0.3 adds no custom `tool.call.toolview` cards.
 
 ### Approval policy
 
@@ -93,13 +95,13 @@ Browser Annotator adds no plugin-level approval prompt. Mutating tools (`click`,
 
 - **One local bridge.** The only plugin network surface is a same-origin bridge registered on DSH's existing Host web server at `/dsh-browser-annotator/bridge/events` (GET SSE) and `/dsh-browser-annotator/bridge/reply` (POST JSON). Routes use DSH's default route authentication and request-trust fence and are never registered with authentication disabled.
 - **Same-origin only.** There is no CORS. Both routes check the `Origin` header when present against the Host origin or the Desktop application origin (`dsh-app://app`); DSH Desktop forwards relative app requests to the Host under the authenticated session and strips `Origin`. No `Referer` check is used. Bridge bodies are capped at 1 MiB and pending commands at 8.
-- **No external network.** Plugin code does not call external services, remote assets, telemetry, update checks, or remote fonts. The Web Client bridge uses `fetch` and `EventSource` only for the two relative bridge routes; the Host does not fetch outbound. Page network activity happens inside DSH's browser guest, and screenshots use DSH's existing image upload only on user-chosen **Send now**.
+- **No external network.** Plugin code does not call external services, remote assets, telemetry, update checks, or remote fonts. The Web Client bridge uses `fetch` and `EventSource` only for the two relative bridge routes; the Host does not fetch outbound. Page network activity happens inside DSH's browser guest, and screenshots use DSH's existing image upload only on user-chosen **Send**.
 - **No arbitrary page scripting tool.** Agent tools use snapshot refs and page-agent commands; there is no CSS selector, JavaScript evaluation, cookie, storage, header, credential, or form-value tool.
 - **Bounded page exposure.** Snapshot elements are limited to visible semantic/interactive candidates and open shadow roots; hidden, `aria-hidden`, `inert`, CSS-hidden, zero-area, overlay-host, password, file, and hidden input elements are excluded. Names, text, titles, URLs, and excerpts are redacted and bounded. Password and file inputs are never exposed to a ref.
-- **Untrusted page content.** Tool results mark page-derived content as untrusted evidence. User comments are JSON-quoted as user text. Rendered tool text is bounded by the snapshot and annotation limits.
+- **Untrusted page content.** Tool results mark page-derived content as untrusted evidence. User comments and the change instruction are explicit user text; page-derived values stay labeled as untrusted. Rendered tool text is bounded by the snapshot and annotation limits.
 - **Model-facing URLs are redacted in snapshot and annotation context.** Scheme, host, port, and path are kept; query values become `redacted`; hash-route fragments are kept with the same query rule; other fragments are omitted. `browser_navigate` is the exception: its result includes the observed page URL after navigation so the agent can see where it landed.
 - **Local selection state.** Pending annotations live in memory; address/title checkpoints live in `localStorage` under `dsh-browser-annotator.checkpoint.v1:<sessionId>:<tabId>`. Cookies, page storage, form values, and native history are not copied.
-- **Opt-in screenshot.** A screenshot is captured only when the user checks **Include screenshot** and chooses **Send now**, and is uploaded through DSH's existing attachment upload for that session. Agent tools cannot capture screenshots.
+- **User-only screenshot.** A screenshot is captured only when the user chooses **Send** while the page has a pointer selection or drawn mark, and is uploaded through DSH's existing attachment upload for that session. Prompt-only sends are text-only. Agent tools cannot capture screenshots or send messages.
 - **Browser tools act on what you see.** Commands reveal and focus the target Browser tab before acting; they do not silently mutate a background session. Interactive picks require the tab to remain visible and resolve `browser-hidden` if it is hidden while waiting.
 
 ## Limits
@@ -110,6 +112,7 @@ Browser Annotator adds no plugin-level approval prompt. Mutating tools (`click`,
 - Computed styles: at most 16 allowlisted properties per element.
 - Locator candidates: at most 6 per element.
 - Total selection context: 48,000 characters. The formatter drops computed styles, then DOM excerpts, then extra locators, then reduces page text to a marked 400-character cap; if still too large, add/send is refused.
+- Change instruction: up to 2,000 characters. Visual annotations: at most 24 marks; a stroke holds up to 400 points; a text label holds up to 120 characters.
 - `browser_snapshot`: up to 80 elements, 4,000 text characters, and 160-character element labels. Defaults: 40 elements, 1,500 text characters, text included.
 - `browser_type`: up to 4,000 characters. `browser_scroll`: 1–5,000 pixels per call (default 600).
 - Interactive pick: waits up to 120 seconds locally; the Host tool timeout is 130 seconds.
@@ -122,14 +125,17 @@ Browser Annotator adds no plugin-level approval prompt. Mutating tools (`click`,
 - Agent element targets are snapshot refs only; region targets are viewport rectangles. There is no arbitrary selector, point click, or JavaScript evaluation tool.
 - `browser_navigate` reports the observed page URL after navigation; other tool page context and annotation context redact URL query values and non-route fragments.
 - Typing supports text-like inputs, textareas, and contenteditable elements. Password, file, hidden, checkbox, radio, and other non-text controls are rejected.
-- Agent annotation tools add to the pending batch but cannot add a prompt quote or send a message.
-- The optional screenshot is a viewport of the current page only; selections from other pages are text-only in the context.
+- Agent annotation tools add to the pending batch but cannot send a message, capture a screenshot, or clear drawn marks.
+- **Send** attaches a viewport screenshot of the current page whenever a pointer selection or drawn mark exists; selections from other pages stay text-only in the context.
+- Drawn strokes, rectangles, and text labels are visual annotations: they are carried in the attached screenshot, not in the structured agent context. They are lost on full navigation, reload, or after a successful **Send**.
+- The pointer, pen, rectangle, and text tools operate on the visible page overlay. There is no undo history beyond **Trash** and no per-annotation comments UI; agent tools can still set comments on their own batch items.
+- The feedback overlay closes on full navigation, when the tab is hidden, or when an agent tool command runs. Marks stay on the page across close/reopen when the page has not changed.
 - Saved-address restore is URL and title only, and only after the user chooses **Restore**; page memory, forms, and native history are not restored.
 - The built-in Browser remains authoritative for layout, shortcut, guide, and tab type. While the plugin is enabled, built-in Browser body/title UI changes do not automatically appear.
-- Version 0.2 uses generic DSH tool cards and no custom tool-view slot. Tools must be read and called through their names, descriptions, and rendered text.
+- Version 0.3 uses generic DSH tool cards and no custom tool-view slot. Tools must be read and called through their names, descriptions, and rendered text.
 - The plugin depends on an undocumented DSH Desktop capability, the guest-lease browser bridge used by the built-in Browser. It gates on protocol version `1` and is verified against DSH Desktop 0.3.0-rc.2; see the changelog for release verification.
 - A v0.1 **Annotator** tab is not converted into a Browser tab and its pending batch is not migrated. The migration notice only opens the Browser and closes the old tab.
-- Version 0.2 still relies on real-webview validation for `executeJavaScript`, `sendInputEvent`, and `insertText` in the DSH Desktop guest; see the CHANGELOG verification record for what was exercised on which OS.
+- Version 0.3 still relies on real-webview validation for `executeJavaScript`, `sendInputEvent`, and `insertText` in the DSH Desktop guest; see the CHANGELOG verification record for what was exercised on which OS.
 
 ## Development
 
@@ -158,23 +164,23 @@ Useful commands:
 | `npm run check:build` | Fail when committed `lib/` or `dist/` artifacts differ from a fresh build. |
 | `npm run check` | Typecheck, guards, build, unit/component tests, browser tests, and a build-drift check. |
 
-The build produces `lib/index.js` (Host tools and bridge routes), `lib/client.js` (Browser takeover, annotation UI, page owner, and bridge transport), and `dist/page-agent.js` (in-page agent v2). Artifacts are committed so installation from GitHub needs no build step or install script.
+The build produces `lib/index.js` (Host tools and bridge routes), `lib/client.js` (Browser takeover, floating feedback UI, page owner, and bridge transport), and `dist/page-agent.js` (in-page agent v3). Artifacts are committed so installation from GitHub needs no build step or install script.
 
 Architecture:
 
 - **Host:** `src/index.ts` registers eight tools and the bridge routes; `src/host/bridge.ts` correlates commands, enforces pending limits, and handles timeout/cancel; `src/host/routes.ts` serves authenticated SSE and reply routes; `src/host/tools.ts` defines raw DSH `ToolDefinition` objects and bounded renderers.
-- **Client:** `src/client/index.tsx` shadows the built-in Browser body/title slots at priority `-1`, registers the legacy notice, and connects the client bridge. `BrowserAnnotatorBody.tsx` owns the webview, page-agent readiness, manual annotations, agent command execution, and interactive picks. `browser-commands.ts` implements the command semantics; `bridge.ts` routes commands to the active Browser tab; `native-input.ts` maps click/key input.
-- **Page agent:** `src/page-agent/pick.ts` and `tools.ts` implement manual picking, snapshot refs, annotations, and fallback actions; `snapshot.ts` builds bounded metadata. The event envelope stays v1; the agent API handshake is version 2.
+- **Client:** `src/client/index.tsx` shadows the built-in Browser body/title slots at priority `-1`, registers the legacy notice, and connects the client bridge. `BrowserAnnotatorBody.tsx` owns the webview, page-agent readiness, feedback overlay state, agent command execution, and interactive picks; `FeedbackOverlay.tsx` renders the prompt bubble and bottom toolbar. `browser-commands.ts` implements the command semantics; `bridge.ts` routes commands to the active Browser tab; `native-input.ts` maps click/key input.
+- **Page agent:** `src/page-agent/pick.ts`, `tools.ts`, and `overlay.ts` implement pointer mode (click element or drag region), pen/rectangle/text marks, snapshot refs, annotations, and fallback actions; `snapshot.ts` builds bounded metadata. The event envelope stays v1; the agent API handshake is version 3.
 - **Shared:** `src/shared/tools.ts` and `src/shared/bridge.ts` hold strict schemas, command/result parsers, and bridge envelopes used on both sides.
 
-The v0.2 design is in [docs/superpowers/specs/2026-12-16-internal-browser-annotator-design.md](docs/superpowers/specs/2026-12-16-internal-browser-annotator-design.md), its implementation plan is in [docs/superpowers/plans/2026-12-16-internal-browser-annotator.md](docs/superpowers/plans/2026-12-16-internal-browser-annotator.md), and the historical v0.1 design and plan remain in `docs/superpowers/` for reference.
+The v0.2 design is in [docs/superpowers/specs/2026-12-16-internal-browser-annotator-design.md](docs/superpowers/specs/2026-12-16-internal-browser-annotator-design.md), its implementation plan is in [docs/superpowers/plans/2026-12-16-internal-browser-annotator.md](docs/superpowers/plans/2026-12-16-internal-browser-annotator.md), and the historical v0.1 design and plan remain in `docs/superpowers/` for reference. The v0.3 floating feedback overlay is described in [docs/superpowers/specs/2026-12-17-floating-feedback-overlay-design.md](docs/superpowers/specs/2026-12-17-floating-feedback-overlay-design.md).
 
 ## Testing and CI
 
 - **Unit tests** cover URL and address policy, checkpoint and title stores, page-event and tool-result validation, bridge messages, Host bridge behavior, Host tool mappings and renderers, native input mapping, context formatting/reduction, selection batching, delivery, lease lifecycle, package metadata, and repository guards.
-- **React component tests** drive `BrowserAnnotatorBody`, `BrowserTitle`, `LegacyAnnotatorNotice`, the bridge router/connection, and the command handler with a fake DSH runtime, guest bridge, and webview. They cover Browser takeover registration, injection failure and retry, stale probes, restore, hidden tabs, manual picking, marks, comments, quote/send, screenshot paths, popups, tool command routing, interactive pick success/cancel/hidden, and native click fallback.
-- **Playwright tests** drive the page agent in Chromium for picking, overlay behavior, click suppression, strict CSP, shadow roots, frame shielding, hidden-content exclusion, secret redaction, form-data exclusion, locator candidates, region text, marks, snapshot refs, annotate actions, native-input prep/fallbacks, typing, key fallback, and scrolling.
-- **CI** runs `npm run check` on Windows, Ubuntu, and macOS, including a build-drift check against committed `lib/` and `dist/` artifacts. The v0.2.0 verification record is in [CHANGELOG.md](CHANGELOG.md).
+- **React component tests** drive `BrowserAnnotatorBody`, `FeedbackOverlay`, `BrowserTitle`, `LegacyAnnotatorNotice`, the bridge router/connection, and the command handler with a fake DSH runtime, guest bridge, and webview. They cover Browser takeover registration, injection failure and retry, stale probes, restore, hidden tabs, overlay open/close and tool switching, prompt save/send, visual marks, screenshot paths, popups, tool command routing, interactive pick success/cancel/hidden, and native click fallback.
+- **Playwright tests** drive the page agent in Chromium for picking, pointer drag regions, overlay behavior, click suppression, strict CSP, shadow roots, frame shielding, hidden-content exclusion, secret redaction, form-data exclusion, locator candidates, region text, marks, pen/rectangle/text visual annotations and limits, snapshot refs, annotate actions, native-input prep/fallbacks, typing, key fallback, and scrolling.
+- **CI** runs `npm run check` on Windows, Ubuntu, and macOS, including a build-drift check against committed `lib/` and `dist/` artifacts. The v0.3.0 verification record is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing and security
 
