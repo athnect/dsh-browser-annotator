@@ -51,6 +51,14 @@ All notable changes to Browser Annotator are recorded here. The project follows 
 - Browser tools reveal and focus the target Browser tab and require the target session to be mounted; interactive picks resolve `browser-hidden` when the tab is hidden while waiting.
 - Repository guards allow `fetch` and `EventSource` only in `src/client/bridge.ts` and its generated `lib/client.js`; external URLs and all other runtime network APIs remain forbidden.
 
+### Verification
+
+- **Automated:** `npm run check` passed at release commit `944a979` (typecheck; repository guards across 99 text files; 176 Vitest unit/component tests in 24 files; 32 Playwright Chromium page-agent tests; build-drift check). CI run [49878315337](https://github.com/athnect/dsh-browser-annotator/actions/runs/49878315337) passed on macOS, Ubuntu, and Windows.
+- **Install:** the annotated `v0.2.0` tag (commit `944a979`) was installed into DSH Desktop 0.3.0-rc.2 on macOS 27.2.1 through the plugin manager, replacing 0.1.0; the profile pins `github:athnect/dsh-browser-annotator#v0.2.0`, reports version 0.2.0, and exposed all eight tools. Apply was live (HMR), with no restart.
+- **Slot takeover and bridge:** in a real DSH Web client using the same Host, with the Desktop bridge surface supplied as a test double, the installed client bundle loaded, opened an authenticated SSE connection, and won the keyed Browser body/title slots: the Browser tab showed the annotation row, selection panel, and plugin title, and commands round-tripped through SSE and the reply route.
+- **Real Desktop Electron guest (macOS 27.2.1):** with the target session on-screen, all eight tools were exercised against a local HTTP fixture: navigate open, in-page hash, back, and reload; snapshot refs, bounds, redaction, and exclusions; native click; native `insertText` typing, Enter submit, and native `ArrowDown`; scroll by direction and ref; annotate by ref and region; annotation summary, full detail, remove, and clear; and errors for invalid URL, disabled/non-editable/stale refs, invalid scroll arguments, and an unmounted target session. Native paths were confirmed by result text and page state; target-session mounting was confirmed when commands timed out while another session was on-screen and succeeded after switching to this session.
+- **Pending manual smoke:** manual pick/region drag, comments, Add to prompt, Send now with and without a screenshot, hide/close/restore, approved popups, and the legacy-tab notice were not exercised interactively in real DSH Desktop. They are covered by Vitest component tests and Playwright page-agent tests; a real Desktop manual pass and Windows/Ubuntu manual smoke remain pending. Known minor gaps: `browser_scroll`'s authoritative `scroll` field is current while its `page.scroll` field can lag the last snapshot, and `browser_snapshot` on a blank Browser tab returns `internal-error` instead of an empty-state error.
+
 ## [0.1.0] - 2026-12-16
 
 ### Added
