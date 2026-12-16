@@ -1,9 +1,11 @@
 import {
   BRIDGE_ROUTES,
+  isRecordingAttachmentRef,
   parseBridgeCancel,
   parseBridgeCommand,
   type BridgeCommandOutcome,
   type BridgeReply,
+  type RecordingAttachmentRef,
 } from '../shared/bridge'
 import type { BridgeCommandName, BrowserErrorCode, CommandArgs, NavigateCommandArgs } from '../shared/tools'
 import { parseBrowserAddress } from './address'
@@ -288,4 +290,26 @@ export function startBridgeConnection(options: {
     source.removeEventListener?.('cancel', onCancel)
     source.close()
   }
+}
+
+/** Load one uploaded browser recording through the same-origin preview route. */
+export async function fetchRecordingPreview(
+  ref: RecordingAttachmentRef,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  if (!isRecordingAttachmentRef(ref)) throw new Error('Invalid recording reference.')
+  const query = new URLSearchParams({
+    attachmentId: ref.attachmentId,
+    name: ref.name,
+    bytes: String(ref.bytes),
+  })
+  const response = await fetch(`${BRIDGE_ROUTES.recording}?${query.toString()}`, {
+    method: 'GET',
+    headers: { accept: 'video/webm' },
+    ...(signal === undefined ? {} : { signal }),
+  })
+  if (!response.ok) throw new Error(`Recording preview failed with HTTP ${String(response.status)}.`)
+  const blob = await response.blob()
+  if (blob.size === 0) throw new Error('The recording preview was empty.')
+  return blob.type === 'video/webm' ? blob : new Blob([blob], { type: 'video/webm' })
 }

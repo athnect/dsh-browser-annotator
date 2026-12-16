@@ -134,7 +134,8 @@ export type WebviewInputEvent = WebviewMouseInputEvent | WebviewKeyboardInputEve
 
 export interface SlotRegistrationOptions {
   name: string
-  key: string
+  key?: string
+  id?: string
   locale?: string
   priority?: number
   inject?: (...args: any[]) => Record<string, unknown>

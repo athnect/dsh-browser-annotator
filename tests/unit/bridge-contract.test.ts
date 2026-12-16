@@ -40,6 +40,7 @@ describe('bridge envelopes', () => {
     expect(BRIDGE_ROUTES).toEqual({
       events: '/dsh-browser-annotator/bridge/events',
       reply: '/dsh-browser-annotator/bridge/reply',
+      recording: '/dsh-browser-annotator/recording',
     })
   })
 

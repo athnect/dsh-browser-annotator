@@ -15,6 +15,7 @@ Version 0.3 replaces the v0.2 manual annotation row and selection panel with a f
 - Let **Send** share a user instruction, an annotated screenshot, structured selection context, and an optional page recording in one user message. A prompt with no annotations or staged media is sent as plain text.
 - Let the user capture a screenshot without annotations and record up to 30 seconds of the Browser page viewport, then attach either or both to the feedback message.
 - Let recording and page interaction coexist: recording selects an **Interact with page** mode where real clicks, typing, scrolling, and navigation pass through, and any annotation tool can be chosen at any time without stopping the clip. Return to Interact to resume page actions. A recording survives full page navigation.
+- Let the user click a sent `browser-recording.webm` file card in the chat to preview the recording in an in-window modal with native video controls, including for recordings already in session history.
 - Keep agent tools unable to send messages, capture screenshots or recordings, clear drawn marks or staged media, or close the overlay.
 
 ## Non-goals
@@ -43,6 +44,7 @@ Version 0.3 replaces the v0.2 manual annotation row and selection panel with a f
 - **Precedence:** an agent tool command closes the overlay before executing. Interactive `browser_annotate` opens the overlay in pointer mode, shows the requested-selection status, locks the tools, and closes again when it completes, cancels, times out, or the tab hides/crashes.
 - **Navigation/lifecycle:** when no recording is active, full navigation, hidden tabs, crashes, and load failures close the overlay and reset drawn marks; navigation, crashes, and load failures also clear staged media. A full navigation keeps the structured batch and clears marks for the new page; in-page navigation keeps the current agent ready while closing the overlay.
 - **Navigation during recording:** the overlay, recording timer, prompt, and active clip stay alive across full and in-page navigation. Full navigation clears page-scoped visual marks and a staged screenshot (the recording keeps the frames already captured and then captures the new page), keeps the structured batch, and re-arms the selected annotation tool after the new page agent injects; Interact stays disarmed on the new page. In-page navigation keeps marks and the page agent ready. A main-frame load failure, hidden tab, crash, or agent command cancels the recording instead.
+- **Chat recording preview:** a document-level click handler recognizes `browser-recording*.webm` file cards inside `[data-message-attachments]`. It recovers the exact `FileAttachmentRef` for that message from the card's owning React user-content props (so same-named recordings stay unambiguous), calls the same-origin recording route, creates a Blob URL, and opens a frame-wide modal with a native `<video controls>` element (play/pause, seek, fullscreen). The modal closes on Escape, backdrop click, or the close button and revokes the Blob URL. The file card gets a pointer cursor and hover highlight; other file cards are untouched. MediaRecorder clips lack duration metadata, so the player probes to the end once on `loadedmetadata` and resets to the start, giving a finite duration and working seek bar; playback still proceeds if that probe is unavailable.
 
 ## Page-agent API
 
@@ -66,6 +68,7 @@ The event envelope stays at version 1; the agent API handshake becomes version 3
 - When feedback includes selections or marks, the text starts with `Browser feedback context (v1).`, names the user instruction, states the visual mark count when present, includes redacted page context, and follows with the existing structured selection blocks.
 - A visual mark count greater than zero requires a screenshot; a capture or upload failure stops the send and keeps the annotations. An explicit screenshot-only or recording-only message is allowed without a prompt or annotation.
 - A recording uploads as a generic session file and appears as a `file` content part after any screenshot file and before the text part. Its context line reports duration, MIME type, and byte size. A recording upload failure returns `recording-upload-failed`, stops the send, and keeps all staged media.
+- The recording preview route (`/dsh-browser-annotator/recording`) is GET-only and same-origin authenticated. It accepts only `browser-recording*.webm` references (`sha256:<64 hex>` id, byte count <= 64 MiB), streams verified bytes from DSH's attachment store as `video/webm`, and exposes no arbitrary file path or attachment reader.
 - Drawn marks and labels stay in the browser guest and are only exposed through the user-chosen screenshot. Recordings stay in renderer memory as a Blob until the user chooses **Send**. No new network surface, remote assets, or page-content export is added.
 - The user instruction is explicit user-authored text; structured selection output and screenshot notes remain bounded and labeled.
 
@@ -80,6 +83,7 @@ The event envelope stays at version 1; the agent API handshake becomes version 3
 
 - Shared validation rejects malformed visual events and bounds counts.
 - Component tests cover explicit screenshot capture/send/clear/failure and recording start/stop/send/cancel/retry, including Send during recording and upload failures, switching between Interact and annotation while recording, and recording continuity across navigation.
+- Persistence/route tests cover the recording preview handler's method/origin/reference validation, streamed headers and bytes, missing-attachment handling, and client plugin registration. The preview component tests cover file-card reference recovery, loading/ready/error states, native video controls, Blob URL cleanup, Escape/backdrop close, and ignoring non-recording files.
 - Delivery tests cover recording-only, screenshot-only, and combined attachments, upload ordering, duration metadata, and `recording-upload-failed`.
 - Page-agent Playwright tests cover pointer click vs drag-region, pen/rectangle/text rendering and counts, text cancel, clearing, caps, and existing picking/snapshot/action coverage.
 - Component tests cover overlay open/close, tool switching, prompt save and send, visual counts, trash, screenshot failure, prompt-only send, interactive picks, hidden tabs, crashes, and navigation.

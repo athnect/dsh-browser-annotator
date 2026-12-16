@@ -1,6 +1,7 @@
 import { BrowserAnnotatorBody } from './BrowserAnnotatorBody'
 import { BrowserTitle } from './BrowserTitle'
 import { LegacyAnnotatorNotice } from './LegacyAnnotatorNotice'
+import { installRecordingPreviewClicks, RecordingPreviewLayer } from './recording-preview'
 import { createBridgeRouter, createTabRegistry, startBridgeConnection } from './bridge'
 import { COPY, NS } from './copy'
 import { canUseDesktopBridge } from './guest-lease'
@@ -62,6 +63,13 @@ const plugin: DshClientPlugin = {
           BrowserTitle,
         ),
       )
+      deps.slots.inject('shell.overlay', () =>
+        deps.slots.register(
+          { name: 'shell.overlay', id: 'browser-recording-preview' },
+          RecordingPreviewLayer,
+        ),
+      )
+      deps.effect(() => installRecordingPreviewClicks(), 'dsh-browser-annotator: recording preview clicks')
       deps.slots.inject('sidebar.right.pane.tab', () =>
         deps.slots.register(
           {

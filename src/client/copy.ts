@@ -83,6 +83,11 @@ export const COPY = {
   'feedback.sending': 'Sending...',
   'feedback.closeShort': 'Close annotations',
   'feedback.empty': 'Add an annotation, capture a screenshot or recording, or tell the agent what to change first.',
+  'recordingPreview.title': 'Recording preview',
+  'recordingPreview.loading': 'Loading recording...',
+  'recordingPreview.error': 'This recording could not be loaded.',
+  'recordingPreview.close': 'Close recording preview',
+  'recordingPreview.label': 'Recording preview: {name}',
 } as const
 
 export type CopyKey = keyof typeof COPY
