@@ -165,7 +165,7 @@ function parseRegion(value: unknown): RegionMetadata | null {
   return {}
 }
 
-function parseSelection(value: unknown): RawSelection | null {
+export function parseRawSelection(value: unknown): RawSelection | null {
   if (
     !hasShape(value, {
       required: ['scope', 'rect', 'documentRect', 'page', 'label'],
@@ -221,7 +221,7 @@ function parsePageEvent(value: unknown): PageEvent | null {
 
   if (value.type === 'pick') {
     if (!hasShape(value, { required: ['v', 'type', 'selection'] })) return null
-    const parsed = parseSelection(value.selection)
+    const parsed = parseRawSelection(value.selection)
     if (parsed === null) return null
     return { v: 1, type: 'pick', selection: parsed }
   }

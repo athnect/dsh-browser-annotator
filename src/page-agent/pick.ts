@@ -1,4 +1,5 @@
 import {
+  AGENT_API_VERSION,
   AGENT_GLOBAL,
   LIMITS,
   PROTOCOL_VERSION,
@@ -477,13 +478,18 @@ export function installAgent(): InternalAgentApi {
   }
 
   const api: InternalAgentApi = {
-    version: PROTOCOL_VERSION,
+    version: AGENT_API_VERSION,
     arm,
     disarm,
     isArmed: () => armed,
     setMarks,
     clearMarks,
     drain,
+    run: () =>
+      JSON.stringify({
+        ok: false,
+        error: { code: 'invalid-command', message: 'Agent commands are not available yet.' },
+      }),
     dispose: cleanup,
   }
   globalScope[AGENT_GLOBAL] = api

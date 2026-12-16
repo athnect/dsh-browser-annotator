@@ -1,5 +1,7 @@
 export const PROTOCOL_VERSION = 1 as const
 
+export const AGENT_API_VERSION = 2 as const
+
 export const AGENT_GLOBAL = '__DSH_BROWSER_ANNOTATOR__'
 
 export const LIMITS = {
@@ -27,6 +29,15 @@ export const LIMITS = {
   maxShadowPathEntryLength: 200,
   maxQueuedEvents: 32,
   maxDrainLength: 512_000,
+  maxSnapshotElements: 80,
+  maxSnapshotTextLength: 4000,
+  maxSnapshotLabelLength: 160,
+  maxTypeTextLength: 4000,
+  maxScrollAmount: 5000,
+  maxBridgeBodyBytes: 1_048_576,
+  maxPendingBridgeCommands: 8,
+  maxAgentRunLength: 131_072,
+  maxAgentResultLength: 1_048_576,
 } as const
 
 export const LOCATOR_KINDS = ['testid', 'id', 'role', 'label', 'text', 'css'] as const
@@ -127,11 +138,12 @@ export type PageEvent =
   | { v: 1; type: 'error'; message: string }
 
 export interface AgentApi {
-  readonly version: 1
+  readonly version: 2
   arm(mode: PickMode): boolean
   disarm(): void
   isArmed(): boolean
   setMarks(marks: readonly SelectionMark[]): void
   clearMarks(): void
   drain(): string
+  run(commandJson: string): string
 }
