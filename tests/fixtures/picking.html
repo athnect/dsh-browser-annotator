@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Annotator Picking Fixture</title>
+    <style>
+      body { margin: 0; padding: 40px; font-family: sans-serif; }
+      #order-button { width: 220px; height: 48px; }
+      #region-target { margin-top: 40px; width: 320px; height: 180px; padding: 12px; border: 1px solid #888; }
+    </style>
+  </head>
+  <body>
+    <h1 id="heading">Picking fixture</h1>
+    <p id="intro">A page for selecting elements and regions.</p>
+    <button id="order-button" type="button" data-testid="place-order">Place order</button>
+    <div id="region-target">
+      <p>Alpha line one.</p>
+      <p>Beta line two.</p>
+    </div>
+    <script>
+      window.__orderClicks = 0;
+      document.getElementById('order-button').addEventListener('click', () => {
+        window.__orderClicks += 1;
+      });
+      window.__headingClicks = 0;
+      document.getElementById('heading').addEventListener('click', () => {
+        window.__headingClicks += 1;
+      });
+    </script>
+  </body>
+</html>
