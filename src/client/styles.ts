@@ -355,12 +355,9 @@ export const STYLES = `
 }
 
 .dsh-browser-annotator-feedback-toggle {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  z-index: 16;
-  width: 40px;
-  height: 40px;
+  flex: none;
+  width: 32px;
+  height: 32px;
   padding: 0;
   display: inline-flex;
   align-items: center;
@@ -369,7 +366,7 @@ export const STYLES = `
   border-radius: 50%;
   background: rgba(17, 24, 39, 0.94);
   color: #60a5fa;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease, transform 120ms ease;
 }
@@ -414,9 +411,9 @@ export const STYLES = `
   position: absolute;
   top: 10px;
   left: 10px;
-  right: 58px;
+  right: 10px;
   max-width: 480px;
-  height: 46px;
+  min-height: 46px;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -438,15 +435,21 @@ export const STYLES = `
 .dsh-browser-annotator-feedback-prompt__input {
   flex: 1 1 auto;
   min-width: 0;
-  height: 36px;
-  padding: 0;
+  min-height: 36px;
+  max-height: 160px;
+  margin: 0;
+  padding: 8px 0;
   border: 0;
   outline: none;
   background: transparent;
   color: #f9fafb;
   font: inherit;
   font-size: 13px;
-  line-height: 1.2;
+  line-height: 1.35;
+  resize: none;
+  overflow-y: hidden;
+  overflow-wrap: anywhere;
+  display: block;
 }
 
 .dsh-browser-annotator-feedback-prompt__input::placeholder {
@@ -600,19 +603,17 @@ export const STYLES = `
 }
 
 @media (max-width: 520px) {
-  .dsh-browser-annotator-feedback-toggle {
-    top: 8px;
-    right: 8px;
-    width: 36px;
-    height: 36px;
-  }
-
   .dsh-browser-annotator-feedback-prompt {
     top: 8px;
     left: 8px;
-    right: 52px;
-    height: 42px;
+    right: 8px;
+    min-height: 42px;
     padding-left: 12px;
+  }
+
+  .dsh-browser-annotator-feedback-prompt__input {
+    min-height: 32px;
+    padding: 6px 0;
   }
 
   .dsh-browser-annotator-feedback-toolbar {

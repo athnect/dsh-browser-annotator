@@ -7,6 +7,7 @@ export interface BrowserBarProps {
   canGoBack: boolean
   canGoForward: boolean
   disabled: boolean
+  annotationToggle?: React.ReactNode
   t: Translate
   onAddressChange(value: string): void
   onSubmit(): void
@@ -22,6 +23,7 @@ export function BrowserBar({
   canGoBack,
   canGoForward,
   disabled,
+  annotationToggle,
   t,
   onAddressChange,
   onSubmit,
@@ -87,6 +89,7 @@ export function BrowserBar({
         <button type="submit" className="dsh-browser-annotator-button" disabled={disabled}>
           {t('browser.go')}
         </button>
+        {annotationToggle}
       </form>
       <button
         type="button"

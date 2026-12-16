@@ -5,11 +5,11 @@ Status: implemented on `feat/floating-feedback-overlay`
 
 ## Summary
 
-Version 0.3 replaces the v0.2 manual annotation row and selection panel with a floating feedback overlay inside the built-in Browser surface. The page stays the primary canvas: a top-right pointer toggle opens a prompt bubble and a bottom toolbar for pointer selection, freehand drawing, rectangles, text labels, clearing, and sending. Agent tools continue to use the shared selection batch and the same Browser webview.
+Version 0.3 replaces the v0.2 manual annotation row and selection panel with a floating feedback overlay inside the built-in Browser surface. The page stays the primary canvas: a circular pointer toggle beside **Go** in the URL bar opens a prompt bubble and a bottom toolbar for pointer selection, freehand drawing, rectangles, text labels, clearing, and sending. Agent tools continue to use the shared selection batch and the same Browser webview.
 
 ## Goals
 
-- Match the reference visual-feedback workflow: a small circular annotation control at the top-right, a "Tell the agent what to change" prompt bubble, and a bottom pill toolbar with pointer, pen, rectangle, text, trash, Send, and close.
+- Match the reference visual-feedback workflow: a small circular annotation control beside the URL bar's **Go** button, a "Tell the agent what to change" prompt bubble, and a bottom pill toolbar with pointer, pen, rectangle, text, trash, Send, and close.
 - Keep the overlay chrome in the Browser host surface and render page marks in the existing closed-shadow page overlay, so marks survive close/reopen and appear in the viewport screenshot.
 - Keep pointer selections structured: click selects an element, drag selects a region; these join the same pending batch that agent tools read and write.
 - Let **Send** share a user instruction, an annotated screenshot, and structured selection context in one user message. A prompt with no annotations is sent as plain text.
@@ -24,8 +24,8 @@ Version 0.3 replaces the v0.2 manual annotation row and selection panel with a f
 
 ## UI behavior
 
-- **Toggle:** visible at the top-right of the page area when the guest is ready and a page URL is loaded. It is disabled while the page agent is not ready; its title explains the current readiness state. Opening arms pointer mode; closing disarms and hides the overlay chrome.
-- **Prompt bubble:** dark rounded input at the top-left with the placeholder "Tell the agent what to change" and a checkmark/`Enter` save action. Up to 2,000 characters. Saving shows a short status; **Send** submits.
+- **Toggle:** rendered in the Browser URL bar immediately beside **Go** whenever the guest is ready and a page URL is loaded, so it moves with the Browser chrome instead of covering page content. It is disabled while the page agent is not ready; its title explains the current readiness state. Opening arms pointer mode; closing disarms and hides the overlay chrome.
+- **Prompt bubble:** dark rounded auto-growing textarea at the top-left with the placeholder "Tell the agent what to change" and a checkmark/`Enter` save action. Up to 2,000 characters. The text wraps and the bubble grows taller as content increases, up to 160px, then scrolls internally. `Shift+Enter` inserts a newline. Saving shows a short status; **Send** submits.
 - **Toolbar:** dark pill centered at the bottom with pointer, pen, rectangle, text, a divider, trash, **Send**, and close. The active tool has a blue background. Tool icons use accessible names and `aria-pressed`.
 - **Pointer:** click selects an element and drags beyond a small threshold select a region. The page agent suppresses page clicks while armed.
 - **Pen:** drag draws a freehand stroke in document coordinates. Points are sampled by distance and capped at 400 per stroke.

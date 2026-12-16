@@ -9,7 +9,7 @@ Browser Annotator is a community plugin. It is not an official DeepSeek product.
 ## What it does
 
 - Replaces the built-in Browser body and title through DSH slots while keeping the Browser guide entry, `browser` tab kind, `browser.new` shortcut, layout, and `keepMounted` behavior. Disable the plugin and the built-in Browser is back.
-- Adds a floating feedback overlay inside the Browser page: a top-right pointer toggle, a **Tell the agent what to change** prompt bubble, and a bottom toolbar with pointer, pen, rectangle, text, trash, **Send**, and close controls.
+- Adds a floating feedback overlay inside the Browser page: a circular pointer toggle beside **Go** in the URL bar row, a **Tell the agent what to change** prompt bubble, and a bottom toolbar with pointer, pen, rectangle, text, trash, **Send**, and close controls.
 - Pointer mode selects an element on click or a region on drag; pen draws freehand strokes; rectangle draws a box; text places a short label. **Send** shares the prompt, an annotated screenshot, and any structured selections with the current session.
 - Keeps the existing structured selection batch for agent tools: pins from agent annotations and pointer selections appear on the page, and `browser_annotations` still lists, removes, or clears them.
 - Preserves navigation, history, reload, approved popups, page title, the tab refresh command, hide/show behavior, and address/title restore.
@@ -49,10 +49,10 @@ After installing, open or reload a session and open the built-in **Browser** tab
 ## Manual workflow
 
 1. Open the built-in **Browser** tab, enter an `http://` or `https://` address, or a bare host such as `example.com`, and press **Go**.
-2. Click the circular pointer button at the top-right of the page to open the feedback overlay. Pointer mode is active first: click an element or drag a region. Choose the pen, rectangle, or text tool from the bottom toolbar to draw on the page.
-3. Type the change request in the **Tell the agent what to change** bubble. The checkmark or `Enter` saves the instruction; **Send** shares it with the current session.
+2. Click the circular pointer button beside **Go** in the URL bar row to open the feedback overlay. Pointer mode is active first: click an element or drag a region. Choose the pen, rectangle, or text tool from the bottom toolbar to draw on the page.
+3. Type the change request in the **Tell the agent what to change** bubble. The text box wraps and grows taller as the instruction gets longer (up to 160px, then scrolls). The checkmark or `Enter` saves the instruction; `Shift+Enter` inserts a new line; **Send** shares it with the current session.
 4. **Send** attaches one viewport screenshot whenever there is a pointer selection or drawn mark, and includes the prompt plus structured selection context. A prompt with no annotations is sent as plain text. The screenshot is never captured by an agent tool.
-5. **Trash** clears drawn marks and pending selections; the prompt stays until you clear or send it. **Close** (or the top-right toggle) exits feedback mode; marks remain visible and return when you reopen the overlay. Press `Escape` in the toolbar or page to exit too.
+5. **Trash** clears drawn marks and pending selections; the prompt stays until you clear or send it. **Close** (or the arrow toggle beside **Go**) exits feedback mode; marks remain visible and return when you reopen the overlay. Press `Escape` in the toolbar or page to exit too.
 6. Use **Open externally** in the navigation row to open the current page in the system browser, like the built-in Browser control.
 
 When the page agent cannot start, the Browser reports a specific reason (`executeJavaScript-unavailable`, `executeJavaScript-timeout`, `page-error`, or `handshake-failed`) with a **Retry** action.
@@ -112,7 +112,7 @@ Browser Annotator adds no plugin-level approval prompt. Mutating tools (`click`,
 - Computed styles: at most 16 allowlisted properties per element.
 - Locator candidates: at most 6 per element.
 - Total selection context: 48,000 characters. The formatter drops computed styles, then DOM excerpts, then extra locators, then reduces page text to a marked 400-character cap; if still too large, add/send is refused.
-- Change instruction: up to 2,000 characters. Visual annotations: at most 24 marks; a stroke holds up to 400 points; a text label holds up to 120 characters.
+- Change instruction: up to 2,000 characters. The prompt text box grows with its content up to 160px, then scrolls. Visual annotations: at most 24 marks; a stroke holds up to 400 points; a text label holds up to 120 characters.
 - `browser_snapshot`: up to 80 elements, 4,000 text characters, and 160-character element labels. Defaults: 40 elements, 1,500 text characters, text included.
 - `browser_type`: up to 4,000 characters. `browser_scroll`: 1–5,000 pixels per call (default 600).
 - Interactive pick: waits up to 120 seconds locally; the Host tool timeout is 130 seconds.
@@ -169,7 +169,7 @@ The build produces `lib/index.js` (Host tools and bridge routes), `lib/client.js
 Architecture:
 
 - **Host:** `src/index.ts` registers eight tools and the bridge routes; `src/host/bridge.ts` correlates commands, enforces pending limits, and handles timeout/cancel; `src/host/routes.ts` serves authenticated SSE and reply routes; `src/host/tools.ts` defines raw DSH `ToolDefinition` objects and bounded renderers.
-- **Client:** `src/client/index.tsx` shadows the built-in Browser body/title slots at priority `-1`, registers the legacy notice, and connects the client bridge. `BrowserAnnotatorBody.tsx` owns the webview, page-agent readiness, feedback overlay state, agent command execution, and interactive picks; `FeedbackOverlay.tsx` renders the prompt bubble and bottom toolbar. `browser-commands.ts` implements the command semantics; `bridge.ts` routes commands to the active Browser tab; `native-input.ts` maps click/key input.
+- **Client:** `src/client/index.tsx` shadows the built-in Browser body/title slots at priority `-1`, registers the legacy notice, and connects the client bridge. `BrowserAnnotatorBody.tsx` owns the webview, page-agent readiness, feedback overlay state, agent command execution, and interactive picks; `BrowserBar.tsx` hosts the URL-row arrow toggle beside **Go**, and `FeedbackOverlay.tsx` renders the auto-growing prompt bubble and bottom toolbar. `browser-commands.ts` implements the command semantics; `bridge.ts` routes commands to the active Browser tab; `native-input.ts` maps click/key input.
 - **Page agent:** `src/page-agent/pick.ts`, `tools.ts`, and `overlay.ts` implement pointer mode (click element or drag region), pen/rectangle/text marks, snapshot refs, annotations, and fallback actions; `snapshot.ts` builds bounded metadata. The event envelope stays v1; the agent API handshake is version 3.
 - **Shared:** `src/shared/tools.ts` and `src/shared/bridge.ts` hold strict schemas, command/result parsers, and bridge envelopes used on both sides.
 

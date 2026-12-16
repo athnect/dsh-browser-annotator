@@ -9,11 +9,17 @@ export interface FeedbackStatus {
   tone?: 'info' | 'error' | 'success'
 }
 
-export interface FeedbackOverlayProps {
+export interface FeedbackToggleProps {
   open: boolean
-  show: boolean
   canAnnotate: boolean
   toggleHint?: string
+  working: boolean
+  t: Translate
+  onToggle(): void
+}
+
+export interface FeedbackOverlayProps {
+  open: boolean
   tool: FeedbackTool
   prompt: string
   status: FeedbackStatus | null
@@ -21,7 +27,6 @@ export interface FeedbackOverlayProps {
   agentPickActive: boolean
   hasAnnotations: boolean
   t: Translate
-  onToggle(): void
   onTool(tool: FeedbackTool): void
   onPromptChange(value: string): void
   onCommitPrompt(): void
@@ -141,11 +146,33 @@ const TOOLS: Array<{ id: FeedbackTool; label: string; icon: (props: IconProps) =
   { id: 'text', label: 'feedback.text', icon: IconText },
 ]
 
-export function FeedbackOverlay({
+export function FeedbackToggle({
   open,
-  show,
   canAnnotate,
   toggleHint,
+  working,
+  t,
+  onToggle,
+}: FeedbackToggleProps): React.ReactElement {
+  const toggleLabel = open ? t('feedback.close') : t('feedback.annotate')
+  return (
+    <button
+      type="button"
+      className="dsh-browser-annotator-feedback-toggle"
+      data-active={open}
+      aria-label={toggleLabel}
+      aria-pressed={open}
+      title={open || canAnnotate ? toggleLabel : (toggleHint ?? toggleLabel)}
+      disabled={working || (!open && !canAnnotate)}
+      onClick={onToggle}
+    >
+      <IconPointer size={18} />
+    </button>
+  )
+}
+
+export function FeedbackOverlay({
+  open,
   tool,
   prompt,
   status,
@@ -153,7 +180,6 @@ export function FeedbackOverlay({
   agentPickActive,
   hasAnnotations,
   t,
-  onToggle,
   onTool,
   onPromptChange,
   onCommitPrompt,
@@ -161,7 +187,7 @@ export function FeedbackOverlay({
   onSend,
   onClose,
 }: FeedbackOverlayProps): React.ReactElement {
-  const inputRef = React.useRef<HTMLInputElement | null>(null)
+  const inputRef = React.useRef<HTMLTextAreaElement | null>(null)
   const locked = working || agentPickActive
   const statusClass =
     status?.tone === 'error'
@@ -175,29 +201,27 @@ export function FeedbackOverlay({
     inputRef.current?.focus({ preventScroll: true })
   }, [open, agentPickActive, working])
 
+  React.useLayoutEffect(() => {
+    if (!open) return
+    const input = inputRef.current
+    if (input === null) return
+    input.style.height = 'auto'
+    if (input.scrollHeight === 0) {
+      input.style.height = ''
+      return
+    }
+    const height = Math.min(input.scrollHeight, 160)
+    input.style.height = `${height}px`
+    input.style.overflowY = input.scrollHeight > 160 ? 'auto' : 'hidden'
+  }, [open, prompt, locked])
+
   const commitPrompt = (): void => {
     onCommitPrompt()
     inputRef.current?.blur()
   }
 
-  const toggleLabel = open ? t('feedback.close') : t('feedback.annotate')
-
   return (
     <>
-      {show ? (
-        <button
-          type="button"
-          className="dsh-browser-annotator-feedback-toggle"
-          data-active={open}
-          aria-label={toggleLabel}
-          aria-pressed={open}
-          title={open || canAnnotate ? toggleLabel : (toggleHint ?? toggleLabel)}
-          disabled={working || (!open && !canAnnotate)}
-          onClick={onToggle}
-        >
-          <IconPointer size={19} />
-        </button>
-      ) : null}
       {open ? (
         <div
           className="dsh-browser-annotator-feedback"
@@ -209,10 +233,11 @@ export function FeedbackOverlay({
           }}
         >
           <div className="dsh-browser-annotator-feedback-prompt" role="group" aria-label={t('feedback.promptLabel')}>
-            <input
+            <textarea
               ref={inputRef}
               className="dsh-browser-annotator-feedback-prompt__input"
-              type="text"
+              rows={1}
+              wrap="soft"
               value={prompt}
               maxLength={LIMITS.maxFeedbackPromptLength}
               aria-label={t('feedback.promptLabel')}
@@ -221,7 +246,7 @@ export function FeedbackOverlay({
               disabled={locked}
               onChange={(event) => onPromptChange(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter') {
+                if (event.key === 'Enter' && !event.shiftKey) {
                   event.preventDefault()
                   if (!locked && prompt.trim() !== '') commitPrompt()
                 } else if (event.key === 'Escape') {

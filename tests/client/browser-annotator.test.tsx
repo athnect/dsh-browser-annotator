@@ -80,8 +80,8 @@ function toggleButton(): HTMLButtonElement {
   return screen.getByRole('button', { name: new RegExp(`^(${ANNOTATE}|${CLOSE_MODE})$`) }) as HTMLButtonElement
 }
 
-function promptInput(): HTMLInputElement {
-  return screen.getByRole('textbox', { name: PROMPT_LABEL }) as HTMLInputElement
+function promptInput(): HTMLTextAreaElement {
+  return screen.getByRole('textbox', { name: PROMPT_LABEL }) as HTMLTextAreaElement
 }
 
 function sendButton(): HTMLButtonElement {
@@ -141,7 +141,49 @@ describe('Browser annotation runtime', () => {
     expect(screen.queryByRole('toolbar', { name: 'Annotation tools' })).toBeNull()
   })
 
-  it('opens the floating feedback UI from the top-right toggle and closes it again', async () => {
+  it('places the annotation toggle beside Go in the URL bar', async () => {
+    const harness = createBrowserHarness()
+    await startReadyTab(harness)
+    const bar = document.querySelector('.dsh-browser-annotator-bar') as HTMLElement
+    const go = within(bar).getByRole('button', { name: 'Go' }) as HTMLButtonElement
+    const toggle = within(bar).getByRole('button', { name: ANNOTATE }) as HTMLButtonElement
+    const buttons = [...bar.querySelectorAll('button')]
+    expect(buttons.indexOf(toggle)).toBe(buttons.indexOf(go) + 1)
+    expect(bar.contains(toggle)).toBe(true)
+    expect(document.querySelector('.dsh-browser-annotator-page .dsh-browser-annotator-feedback-toggle')).toBeNull()
+
+    await openFeedback(harness)
+    expect(bar.contains(toggleButton())).toBe(true)
+  })
+
+  it('grows the prompt textarea with the instruction and caps its height', async () => {
+    const harness = createBrowserHarness()
+    await startReadyTab(harness)
+    await openFeedback(harness)
+    const input = promptInput()
+    expect(input.tagName).toBe('TEXTAREA')
+    expect(input.rows).toBe(1)
+    let scrollHeight = 88
+    Object.defineProperty(input, 'scrollHeight', {
+      configurable: true,
+      get: () => scrollHeight,
+    })
+
+    fireEvent.change(input, { target: { value: 'Please make this section a little wider.' } })
+    await waitFor(() => {
+      expect(input.style.height).toBe('88px')
+    })
+    expect(input.style.overflowY).toBe('hidden')
+
+    scrollHeight = 240
+    fireEvent.change(input, { target: { value: 'A very long instruction '.repeat(12) } })
+    await waitFor(() => {
+      expect(input.style.height).toBe('160px')
+    })
+    expect(input.style.overflowY).toBe('auto')
+  })
+
+  it('opens the floating feedback UI from the URL-bar toggle and closes it again', async () => {
     const harness = createBrowserHarness()
     await startReadyTab(harness)
     const view = harness.views[0]!

@@ -34,7 +34,7 @@ import { STYLES } from './styles'
 import { removeTitle, setTitle } from './title-store'
 import { GuestLeaseSession, desktopBridge, storageAccountFor } from './guest-lease'
 import { clickInputEvents, hasNativeInput, keyDownUpEvents } from './native-input'
-import { FeedbackOverlay, type FeedbackStatus, type FeedbackTool } from './FeedbackOverlay'
+import { FeedbackOverlay, FeedbackToggle, type FeedbackStatus, type FeedbackTool } from './FeedbackOverlay'
 import {
   blobFromPngDataUrl,
   sendToSession,
@@ -1606,6 +1606,18 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
         canGoBack={canGoBack}
         canGoForward={canGoForward}
         disabled={barDisabled}
+        annotationToggle={
+          guest === 'ready' && currentUrl !== '' ? (
+            <FeedbackToggle
+              open={feedbackOpen}
+              canAnnotate={canAnnotate}
+              toggleHint={agentStatusText}
+              working={working}
+              t={t}
+              onToggle={toggleFeedback}
+            />
+          ) : undefined
+        }
         t={t}
         onAddressChange={setAddress}
         onSubmit={() => navigate(address)}
@@ -1687,9 +1699,6 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
         ) : null}
         <FeedbackOverlay
           open={feedbackOpen}
-          show={guest === 'ready' && currentUrl !== ''}
-          canAnnotate={canAnnotate}
-          toggleHint={agentStatusText}
           tool={feedbackTool}
           prompt={feedbackPrompt}
           status={status}
@@ -1697,7 +1706,6 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
           agentPickActive={agentPickActive}
           hasAnnotations={hasAnnotations}
           t={t}
-          onToggle={toggleFeedback}
           onTool={selectFeedbackTool}
           onPromptChange={handlePromptChange}
           onCommitPrompt={handleCommitPrompt}

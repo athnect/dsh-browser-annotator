@@ -6,7 +6,7 @@ All notable changes to Browser Annotator are recorded here. The project follows 
 
 ### Added
 
-- Floating feedback overlay inside the built-in Browser page: a top-right pointer toggle, a **Tell the agent what to change** prompt bubble with save/checkmark, and a bottom pill toolbar with pointer, pen, rectangle, text, trash, **Send**, and close.
+- Floating feedback overlay inside the built-in Browser page: a circular pointer toggle beside **Go** in the URL bar row, a **Tell the agent what to change** prompt bubble with save/checkmark, and a bottom pill toolbar with pointer, pen, rectangle, text, trash, **Send**, and close.
 - Pointer mode selects an element on click or a region on drag; pen draws freehand strokes; rectangle draws a box; text places a bounded label. Drawn marks render in the existing closed-shadow page overlay and are included in the viewport screenshot.
 - **Send** shares the user instruction, one annotated viewport screenshot when there are pointer selections or drawn marks, and structured selection context in a single session message. Prompt-only sends are plain text with no capture or upload. Successful sends clear the instruction, marks, and pending batch; failures keep them.
 - Page agent API version 3: `arm` accepts pen/rectangle/text tools; `clearVisual()` and `visualCount()` manage drawn marks; `PageEvent` adds a bounded `{ type: "visual", count }` event. New limits: 24 visual marks, 400 points per stroke, 120 characters per text label, 2,000 characters per prompt.
@@ -21,6 +21,8 @@ All notable changes to Browser Annotator are recorded here. The project follows 
 - Agent tool commands close the overlay before executing; interactive `browser_annotate` opens it in pointer mode with tools locked, then closes it on completion, cancellation, timeout, hide, or crash.
 - Full navigation closes the overlay, resets drawn marks, and keeps the structured batch; in-page navigation keeps the page agent ready while closing the overlay.
 - The prompt bubble is host chrome and never appears in screenshots; drawn marks, selection pins, and the text-editor field live in the page overlay.
+- The arrow toggle now sits in the Browser URL bar immediately after **Go** instead of floating over the top-right of the page; the prompt bubble uses the freed page width (up to 480px).
+- The prompt is an auto-growing textarea: it wraps and grows taller as the instruction gets longer, up to 160px before scrolling internally. `Shift+Enter` inserts a newline; `Enter` still saves.
 
 ### Removed
 
@@ -35,8 +37,8 @@ All notable changes to Browser Annotator are recorded here. The project follows 
 
 ### Verification
 
-- **Automated (macOS 27.2.1, Node 24.15.0):** `npm run check` passes on `feat/floating-feedback-overlay`: typecheck, repository guards (99 text files), 187 Vitest unit/component tests across 24 files, 36 Playwright Chromium page-agent tests, and the build-drift check against committed `lib/` and `dist/` artifacts.
-- **Real DSH Web client with Desktop bridge test double (macOS 27.2.1):** the local build loaded in DSH 0.3.0-rc.2, won the Browser body/title slots, connected the bridge, opened the new overlay, showed the prompt bubble, active pointer tool, and bottom toolbar, and updated visual counts from page events.
+- **Automated (macOS 27.2.1, Node 24.15.0):** `npm run check` passes on `feat/floating-feedback-overlay`: typecheck, repository guards (99 text files), 189 Vitest unit/component tests across 24 files, 36 Playwright Chromium page-agent tests, and the build-drift check against committed `lib/` and `dist/` artifacts.
+- **Real DSH Web client with Desktop bridge test double (macOS 27.2.1):** the local build loaded in DSH 0.3.0-rc.2, won the Browser body/title slots, connected the bridge, and opened the new overlay. The DOM check confirmed the arrow toggle is inside the URL bar immediately after **Go** (and not inside the page); a 141-character instruction grew the prompt textarea from 36px to 69px and the bubble from 46px to 79px. Visual counts from page events and the active pointer tool/bottom toolbar rendered.
 - **Pending:** a real DSH Desktop Electron pass for the new overlay (opening the overlay, drawing on a live page, and sending a screenshot), and Windows/Ubuntu manual smoke. The existing Electron native-input, bridge, page-agent, and agent-tool suites remain green.
 
 ## [0.2.0] - 2026-12-16
