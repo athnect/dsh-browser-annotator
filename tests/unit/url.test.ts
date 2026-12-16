@@ -7,9 +7,9 @@ describe('normalizeHttpUrl', () => {
       ok: true,
       url: 'https://shop.example/checkout',
     })
-    expect(normalizeHttpUrl('http://localhost:8080/path')).toEqual({
+    expect(normalizeHttpUrl('http://shop.example:8080/path')).toEqual({
       ok: true,
-      url: 'http://localhost:8080/path',
+      url: 'http://shop.example:8080/path',
     })
   })
 
