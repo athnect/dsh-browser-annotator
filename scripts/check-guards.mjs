@@ -119,7 +119,7 @@ for (const relative of files) {
     problems.push(`${relative}: ${finding}`)
   }
   if (isRuntimeFile(relative)) {
-    const forbidden = forbiddenRuntimeApi(text)
+    const forbidden = forbiddenRuntimeApi(text, relative)
     if (forbidden !== null) problems.push(`${relative}: forbidden runtime API or URL (${forbidden})`)
   }
 }

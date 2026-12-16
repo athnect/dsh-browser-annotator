@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { LIMITS } from '../shared/contract'
-import type { BridgeCancel, BridgeCommand, BridgeReply } from '../shared/bridge'
+import type { BridgeCancel, BridgeCommand, BridgeCommandOutcome, BridgeReply } from '../shared/bridge'
 import { parseBridgeReply } from '../shared/bridge'
 import {
   BRIDGE_COMMAND_NAMES,
@@ -24,7 +24,7 @@ export interface BridgeCommandRequest {
   signal: AbortSignal
 }
 
-export type BridgeCommandOutcome = { ok: true; result: CommandResult } | { ok: false; error: BrowserError }
+export type { BridgeCommandOutcome } from '../shared/bridge'
 
 export interface BrowserBridge {
   connect(sink: BridgeSink): () => void

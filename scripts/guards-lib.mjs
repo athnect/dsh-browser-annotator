@@ -22,8 +22,17 @@ export function containsCjk(text) {
   return CJK_PATTERN.test(text)
 }
 
-export function forbiddenRuntimeApi(text) {
+const BRIDGE_NETWORK_ALLOWLIST = new Set(['src/client/bridge.ts', 'lib/client.js'])
+
+export function forbiddenRuntimeApi(text, relativePath) {
   for (const { label, pattern } of FORBIDDEN_RUNTIME) {
+    if (
+      relativePath !== undefined &&
+      BRIDGE_NETWORK_ALLOWLIST.has(relativePath) &&
+      (label === 'fetch(' || label === 'EventSource')
+    ) {
+      continue
+    }
     if (pattern.test(text)) return label
   }
   return null

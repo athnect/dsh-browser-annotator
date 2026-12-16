@@ -39,6 +39,10 @@ export type BridgeReplyOutcome =
   | { ok: true; result: CommandResult }
   | { ok: false; error: BrowserError }
 
+export type BridgeCommandOutcome =
+  | { ok: true; result: CommandResult }
+  | { ok: false; error: BrowserError }
+
 type UnknownRecord = Record<string, unknown>
 
 function isRecord(value: unknown): value is UnknownRecord {

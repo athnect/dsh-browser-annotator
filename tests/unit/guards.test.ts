@@ -19,6 +19,21 @@ describe('repository guards', () => {
     expect(forbiddenRuntimeApi('const text = "plain data"')).toBeNull()
   })
 
+  it('allows only the bridge transport modules to use fetch and EventSource', () => {
+    const fetchCall = "const response = await fetch('/dsh-browser-annotator/bridge/reply')"
+    const eventSource = "new EventSource('/dsh-browser-annotator/bridge/events')"
+    expect(forbiddenRuntimeApi(fetchCall, 'src/client/bridge.ts')).toBeNull()
+    expect(forbiddenRuntimeApi(eventSource, 'src/client/bridge.ts')).toBeNull()
+    expect(forbiddenRuntimeApi(fetchCall, 'lib/client.js')).toBeNull()
+    expect(forbiddenRuntimeApi(eventSource, 'lib/client.js')).toBeNull()
+    expect(forbiddenRuntimeApi(fetchCall, 'src/client/BrowserAnnotatorBody.tsx')).toBeTruthy()
+    expect(forbiddenRuntimeApi(eventSource, 'src/client/BrowserAnnotatorBody.tsx')).toBeTruthy()
+    expect(forbiddenRuntimeApi(fetchCall, 'lib/index.js')).toBeTruthy()
+    expect(forbiddenRuntimeApi('const socket = new WebSocket(url)', 'src/client/bridge.ts')).toBeTruthy()
+    expect(forbiddenRuntimeApi("const xhr = new XMLHttpRequest()", 'src/client/bridge.ts')).toBeTruthy()
+    expect(forbiddenRuntimeApi("const url = 'https://example.com'", 'src/client/bridge.ts')).toBeTruthy()
+  })
+
   it('accepts the real package manifest', () => {
     expect(validatePackage(manifest)).toEqual([])
   })
@@ -38,8 +53,13 @@ describe('repository guards', () => {
   })
 
   it('accepts the real runtime source files', () => {
-    for (const file of ['src/client/delivery.ts', 'src/client/AnnotatorTab.tsx', 'src/page-agent/index.ts']) {
-      expect(forbiddenRuntimeApi(readFileSync(file, 'utf8'))).toBeNull()
+    for (const file of [
+      'src/client/delivery.ts',
+      'src/client/AnnotatorTab.tsx',
+      'src/client/bridge.ts',
+      'src/page-agent/index.ts',
+    ]) {
+      expect(forbiddenRuntimeApi(readFileSync(file, 'utf8'), file)).toBeNull()
     }
   })
 })
