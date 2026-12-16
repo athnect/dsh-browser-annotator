@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser Annotator - design preview</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --canvas: #0b0e14;
+    --canvas-soft: #10141c;
+    --caption: #8d97a8;
+    --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background:
+      radial-gradient(1000px 520px at 8% -8%, rgba(77, 118, 255, 0.15), transparent 70%),
+      radial-gradient(900px 500px at 105% 110%, rgba(97, 208, 162, 0.08), transparent 70%),
+      var(--canvas);
+    color: #eef2f8;
+    font-family: var(--sans);
+    padding: 34px 38px 44px;
+    -webkit-font-smoothing: antialiased;
+  }
+  .board { width: 1390px; margin: 0 auto; }
+  .masthead { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 24px; }
+  .eyebrow { display: flex; align-items: center; gap: 9px; color: #7fa7ff; font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; margin-bottom: 9px; }
+  .eyebrow .dot { width: 7px; height: 7px; border-radius: 999px; background: #7fa7ff; box-shadow: 0 0 0 4px rgba(127, 167, 255, .12); }
+  h1 { margin: 0; font-size: 30px; letter-spacing: -.02em; line-height: 1.1; font-weight: 670; }
+  .subtitle { margin: 8px 0 0; color: #9aa5b6; font-size: 13.5px; line-height: 1.5; max-width: 650px; }
+  .privacy { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 11px; border: 1px solid rgba(255, 255, 255, .12); border-radius: 999px; color: #c9d3e3; font-size: 11.5px; font-weight: 600; background: rgba(255, 255, 255, .035); white-space: nowrap; }
+  .privacy svg { width: 13px; height: 13px; stroke: #9fc0ff; }
+
+  .layout { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; align-items: start; }
+  .frame-block { min-width: 0; }
+  .frame-label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 4px 10px; color: #cbd5e5; font-size: 12px; font-weight: 600; letter-spacing: .01em; }
+  .frame-label .state { color: #7f8a9b; font-weight: 500; font-size: 11.5px; }
+  .frame {
+    --ui-font: var(--sans);
+    height: 870px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: 18px;
+    border: 1px solid rgba(255, 255, 255, .12);
+    background: var(--bg-base);
+    color: var(--label-primary);
+    box-shadow: 0 24px 70px rgba(0, 0, 0, .34), 0 0 0 1px rgba(255, 255, 255, .025) inset;
+  }
+  .frame.light {
+    border-color: rgba(15, 23, 42, .12);
+    color: var(--label-primary);
+    box-shadow: 0 24px 70px rgba(0, 0, 0, .28);
+  }
+  .frame.dark {
+    --bg-base: #0d1117;
+    --bg-panel: #12171f;
+    --bg-layer1: #171d27;
+    --bg-layer2: #1d2430;
+    --bg-field: #131922;
+    --border-l1: rgba(236, 242, 255, .085);
+    --border-l2: rgba(236, 242, 255, .15);
+    --label-primary: #edf1f8;
+    --label-secondary: #b6c0cf;
+    --label-tertiary: #7f8a9b;
+    --accent: #7ea6ff;
+    --accent-strong: #4778f5;
+    --accent-soft: rgba(126, 166, 255, .14);
+    --accent-line: rgba(126, 166, 255, .42);
+    --danger: #ef7d86;
+    --shadow-soft: rgba(0, 0, 0, .28);
+  }
+  .frame.light {
+    --bg-base: #f4f6f9;
+    --bg-panel: #ffffff;
+    --bg-layer1: #f8fafc;
+    --bg-layer2: #eef2f7;
+    --bg-field: #ffffff;
+    --border-l1: #e2e7ef;
+    --border-l2: #cfd6e2;
+    --label-primary: #17202d;
+    --label-secondary: #475569;
+    --label-tertiary: #7b8798;
+    --accent: #2563eb;
+    --accent-strong: #2159d8;
+    --accent-soft: rgba(37, 99, 235, .10);
+    --accent-line: rgba(37, 99, 235, .42);
+    --danger: #d94b57;
+    --shadow-soft: rgba(15, 23, 42, .08);
+  }
+
+  .browser-bar { display: flex; align-items: center; gap: 5px; height: 43px; padding: 0 10px; background: var(--bg-panel); border-bottom: 1px solid var(--border-l1); flex: none; }
+  .icon-btn { width: 28px; height: 28px; flex: none; border: 0; border-radius: 8px; background: transparent; color: var(--label-secondary); display: inline-flex; align-items: center; justify-content: center; }
+  .icon-btn svg { width: 15px; height: 15px; }
+  .icon-btn.quiet { color: var(--label-tertiary); }
+  .url-field { flex: 1; min-width: 0; height: 31px; display: flex; align-items: center; gap: 8px; margin: 0 4px 0 2px; padding: 0 10px; background: var(--bg-layer1); border: 1px solid var(--border-l1); border-radius: 9px; color: var(--label-secondary); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .url-field svg { width: 12px; height: 12px; flex: none; opacity: .62; }
+  .url-field span { overflow: hidden; text-overflow: ellipsis; }
+  .go-btn { width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--border-l1); background: var(--bg-layer1); color: var(--label-primary); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .go-btn svg { width: 14px; height: 14px; }
+
+  .annotator-bar { height: 46px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 10px; background: var(--bg-panel); border-bottom: 1px solid var(--border-l1); }
+  .mode-group { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 10px; border: 1px solid var(--border-l1); background: var(--bg-layer1); }
+  .mode-btn { height: 29px; display: inline-flex; align-items: center; gap: 6px; padding: 0 9px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--label-secondary); font-family: inherit; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+  .mode-btn svg { width: 13px; height: 13px; }
+  .mode-btn.active { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
+  .toolbar-spacer { flex: 1; }
+  .kbd-hint { color: var(--label-tertiary); font-size: 10.5px; white-space: nowrap; }
+  .text-btn { height: 28px; padding: 0 7px; border: 0; border-radius: 7px; background: transparent; color: var(--label-tertiary); font-family: inherit; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+  .text-btn.on { color: var(--label-secondary); }
+
+  .page { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #f4f6fa; color: #17202d; }
+  .site-header { height: 44px; display: flex; align-items: center; justify-content: space-between; padding: 0 18px; background: #ffffff; border-bottom: 1px solid #e6ebf2; }
+  .site-brand { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; letter-spacing: -.01em; }
+  .site-mark { width: 20px; height: 20px; border-radius: 6px; background: #17202d; color: #ffffff; display: grid; place-items: center; font-size: 10px; font-weight: 700; }
+  .site-nav { color: #6b7688; font-size: 10.5px; font-weight: 500; }
+  .page-body { padding: 18px 20px 0; }
+  .page h2 { margin: 0; font-size: 19px; letter-spacing: -.02em; line-height: 1.15; }
+  .page-sub { margin: 6px 0 0; color: #6b7688; font-size: 11px; line-height: 1.45; }
+  .order-card { position: relative; width: 100%; margin-top: 15px; padding: 14px; background: #ffffff; border: 1px solid #e1e7ef; border-radius: 12px; box-shadow: 0 1px 2px rgba(15, 23, 42, .04); }
+  .order-card h3 { margin: 0 0 11px; font-size: 12px; font-weight: 700; }
+  .order-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 7px 0; color: #4c5768; font-size: 11px; line-height: 1.3; }
+  .order-row.total { margin-top: 11px; padding-top: 10px; border-top: 1px solid #e7ecf3; color: #17202d; font-weight: 700; font-size: 11.5px; }
+  .order-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 34px; }
+  .page-btn { position: relative; height: 32px; padding: 0 14px; border: 0; border-radius: 8px; font-family: inherit; font-size: 11.5px; font-weight: 650; }
+  .page-btn.secondary { background: #ffffff; color: #364152; border: 1px solid #d8e0ea; }
+  .page-btn.primary { background: #17202d; color: #ffffff; box-shadow: 0 1px 2px rgba(15, 23, 42, .15); }
+
+  .overlay { position: absolute; inset: 0; pointer-events: none; font-family: var(--sans); }
+  .pick-pill { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; height: 25px; padding: 0 10px; border-radius: 999px; background: rgba(12, 16, 23, .86); color: #f4f7fb; font-size: 10.5px; font-weight: 600; box-shadow: 0 4px 14px rgba(0, 0, 0, .25); border: 1px solid rgba(255, 255, 255, .12); white-space: nowrap; }
+  .pick-pill svg { width: 11px; height: 11px; }
+  .pick-pill .esc { color: #aab5c5; font-weight: 500; }
+  .pin { position: absolute; width: 19px; height: 19px; display: grid; place-items: center; border-radius: 999px; background: #2563eb; color: #ffffff; font-size: 10px; font-weight: 700; box-shadow: 0 0 0 2px rgba(255, 255, 255, .95), 0 2px 6px rgba(15, 23, 42, .24); }
+  .hover-label { position: absolute; display: inline-flex; align-items: center; gap: 6px; height: 21px; padding: 0 7px; border-radius: 5px; background: #2563eb; color: #ffffff; font-family: var(--mono); font-size: 9.5px; font-weight: 600; white-space: nowrap; box-shadow: 0 3px 10px rgba(37, 99, 235, .28); }
+  .hover-label .tag { opacity: .7; font-weight: 500; }
+  .hover-label.inline { right: 0; left: auto; top: -33px; transform: none; }
+  .order-card.region-selected { outline: 1.5px dashed #2563eb; outline-offset: 3px; background: #f9fbff; }
+  .page-btn.primary.element-selected { outline: 1.5px solid #2563eb; outline-offset: 2px; box-shadow: 0 0 0 4px rgba(37, 99, 235, .12); }
+  .pin.in-card { left: -11px; top: -11px; }
+  .pin.in-button { left: -11px; top: -10px; }
+
+  .selections { flex: none; background: var(--bg-panel); border-top: 1px solid var(--border-l1); padding: 11px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .selections-head { display: flex; align-items: center; gap: 7px; min-height: 22px; }
+  .selections-title { color: var(--label-primary); font-size: 12px; font-weight: 650; }
+  .count-pill { height: 19px; min-width: 19px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; background: var(--bg-layer2); border: 1px solid var(--border-l1); color: var(--label-secondary); font-size: 10px; font-weight: 700; }
+  .head-spacer { flex: 1; }
+  .clear-btn { color: var(--label-tertiary); font-size: 11px; font-weight: 600; }
+  .cards { display: flex; flex-direction: column; gap: 7px; }
+  .pick-card { display: grid; grid-template-columns: 20px 1fr 22px; column-gap: 7px; row-gap: 6px; align-items: start; padding: 9px 9px 8px; background: var(--bg-layer1); border: 1px solid var(--border-l1); border-radius: 10px; }
+  .pick-num { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 7px; background: var(--accent-strong); color: #ffffff; font-size: 10px; font-weight: 700; margin-top: 1px; }
+  .pick-main { min-width: 0; }
+  .pick-kicker { display: flex; align-items: center; gap: 6px; color: var(--label-tertiary); font-size: 9px; font-weight: 750; letter-spacing: .08em; line-height: 1.2; text-transform: uppercase; }
+  .pick-kicker .kind { color: var(--accent); }
+  .pick-title { margin-top: 3px; color: var(--label-primary); font-size: 11.5px; font-weight: 650; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pick-meta { margin-top: 2px; color: var(--label-tertiary); font-family: var(--mono); font-size: 9.5px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .remove-btn { width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 6px; background: transparent; color: var(--label-tertiary); }
+  .remove-btn svg { width: 12px; height: 12px; }
+  .pick-comment { grid-column: 2 / 4; min-height: 29px; display: flex; align-items: flex-start; gap: 6px; padding: 6px 8px; background: var(--bg-field); border: 1px solid var(--border-l1); border-radius: 7px; color: var(--label-secondary); font-size: 11px; line-height: 1.35; }
+  .pick-comment.empty { color: var(--label-tertiary); }
+  .pick-comment .caret { display: none; }
+
+  .empty-state { display: flex; align-items: flex-start; gap: 10px; padding: 9px 2px 3px; }
+  .empty-icon { width: 28px; height: 28px; flex: none; border-radius: 9px; border: 1px solid var(--border-l1); background: var(--bg-layer1); color: var(--label-secondary); display: grid; place-items: center; }
+  .empty-icon svg { width: 15px; height: 15px; }
+  .empty-copy { min-width: 0; }
+  .empty-title { color: var(--label-primary); font-size: 11.5px; font-weight: 650; line-height: 1.3; }
+  .empty-body { margin-top: 3px; color: var(--label-secondary); font-size: 11px; line-height: 1.45; }
+  .empty-note { margin-top: 5px; color: var(--label-tertiary); font-size: 10.5px; line-height: 1.4; }
+
+  .batch-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding-top: 3px; }
+  .screenshot-check { display: inline-flex; align-items: center; gap: 6px; color: var(--label-secondary); font-size: 10.5px; font-weight: 550; white-space: nowrap; }
+  .check-box { width: 14px; height: 14px; display: grid; place-items: center; border: 1px solid var(--border-l2); border-radius: 4px; background: var(--bg-field); }
+  .check-box.on { background: var(--accent-strong); border-color: var(--accent-strong); }
+  .check-box svg { width: 10px; height: 10px; color: #ffffff; display: none; }
+  .check-box.on svg { display: block; }
+  .screenshot-check .scope { color: var(--label-tertiary); font-weight: 500; }
+  .batch-actions { display: flex; align-items: center; gap: 7px; margin-left: auto; }
+  .btn { height: 29px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border-l2); background: transparent; color: var(--label-primary); font-family: inherit; font-size: 11px; font-weight: 650; white-space: nowrap; }
+  .btn svg { width: 12px; height: 12px; }
+  .btn.primary { background: var(--accent-strong); border-color: transparent; color: #ffffff; box-shadow: 0 5px 14px rgba(37, 99, 235, .22); }
+  .btn.secondary { background: var(--bg-layer1); }
+  .privacy-foot { display: flex; align-items: center; gap: 6px; margin: 9px 2px 0; color: var(--label-tertiary); font-size: 10px; line-height: 1.35; }
+  .privacy-foot svg { width: 11px; height: 11px; flex: none; opacity: .8; }
+
+  .composer-block { margin-top: 28px; }
+  .composer-card { display: flex; align-items: stretch; gap: 18px; padding: 18px 20px; border-radius: 18px; border: 1px solid rgba(255, 255, 255, .12); background: rgba(18, 23, 31, .84); box-shadow: 0 18px 50px rgba(0, 0, 0, .25); }
+  .composer-copy { width: 280px; flex: none; padding: 4px 2px; }
+  .composer-copy .mini-label { color: #7fa7ff; font-size: 10px; font-weight: 750; letter-spacing: .11em; text-transform: uppercase; }
+  .composer-copy h2 { margin: 8px 0 0; font-size: 17px; letter-spacing: -.01em; line-height: 1.2; }
+  .composer-copy p { margin: 8px 0 0; color: #97a3b5; font-size: 12px; line-height: 1.5; }
+  .composer-preview { flex: 1; min-width: 0; border-radius: 14px; border: 1px solid rgba(236, 242, 255, .12); background: #12171f; padding: 12px 13px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, .22); }
+  .quote-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .quote-chip { display: inline-flex; align-items: center; gap: 8px; min-width: 0; height: 27px; padding: 0 9px; border: 1px solid rgba(236, 242, 255, .12); border-radius: 8px; background: #1a202a; color: #e8edf5; font-size: 11px; font-weight: 600; }
+  .quote-chip .quote-ico { width: 13px; height: 13px; color: #8ea8ff; flex: none; }
+  .quote-chip .quote-label { color: #8ea8ff; font-weight: 750; font-size: 10px; letter-spacing: .03em; }
+  .quote-chip .quote-title { color: #d9e0eb; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .quote-chip .quote-detail { color: #7f8a9b; font-weight: 500; white-space: nowrap; }
+  .quote-chip .quote-x { color: #7f8a9b; font-size: 14px; line-height: 1; margin-left: 2px; }
+  .composer-input { min-height: 46px; display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; padding: 2px 1px 0; }
+  .composer-placeholder { color: #788497; font-size: 12px; padding-bottom: 5px; }
+  .composer-send { width: 28px; height: 28px; border-radius: 8px; background: #4778f5; color: white; display: grid; place-items: center; flex: none; }
+  .composer-send svg { width: 14px; height: 14px; }
+  .composer-foot { padding-top: 7px; border-top: 1px solid rgba(236, 242, 255, .07); color: #6f7b8d; font-size: 10px; display: flex; justify-content: space-between; gap: 10px; }
+  .footnote { margin: 14px 4px 0; color: #6f7a8a; font-size: 10.5px; line-height: 1.5; }
+  .dsh-token-note { color: #7f8a9b; }
+  .hidden-legend { display: none; }
+</style>
+</head>
+<body>
+  <div class="board">
+    <header class="masthead">
+      <div>
+        <div class="eyebrow"><span class="dot"></span>Design preview</div>
+        <h1>Browser Annotator</h1>
+        <p class="subtitle">A DSH Desktop right-sidebar tab for selecting elements and regions, writing a short note, and adding that selection to the conversation.</p>
+      </div>
+      <div class="privacy">
+        <svg viewBox="0 0 16 16" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8 13 3.7v4.2c0 3.1-2.1 5.2-5 6.3-2.9-1.1-5-3.2-5-6.3V3.7L8 1.8Z"/><path d="m5.8 8 1.5 1.5 3-3"/></svg>
+        Local by design
+      </div>
+    </header>
+
+    <div class="layout">
+      <section class="frame-block">
+        <div class="frame-label"><span>Dark theme - picking with selections</span><span class="state">Annotator tab body</span></div>
+        <div class="frame dark">
+          <div class="browser-bar">
+            <span class="icon-btn" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m10 3.5-4.5 4.5L10 12.5"/></svg></span>
+            <span class="icon-btn quiet" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg></span>
+            <span class="icon-btn" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13 2.8v2.7h-2.7"/></svg></span>
+            <div class="url-field"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.2" y="7" width="9.6" height="6.2" rx="1.7"/><path d="M5.4 7V5.4a2.6 2.6 0 0 1 5.2 0V7"/></svg><span>https://shop.example/checkout</span></div>
+            <span class="go-btn" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h9.5"/><path d="m9 4.5 3.5 3.5L9 11.5"/></svg></span>
+          </div>
+          <div class="annotator-bar">
+            <div class="mode-group">
+              <span class="mode-btn active"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6V4.7C3 3.8 3.8 3 4.7 3H6"/><path d="M10 3h1.3c.9 0 1.7.8 1.7 1.7V6"/><path d="M3 10v1.3c0 .9.8 1.7 1.7 1.7H6"/><path d="m10.1 9.3 3 1-1.5.7-.7 1.5-1-3.2Z"/></svg>Pick element</span>
+              <span class="mode-btn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="1.5" stroke-dasharray="2.2 2.2"/></svg>Pick region</span>
+            </div>
+            <span class="toolbar-spacer"></span>
+            <span class="kbd-hint">Esc to stop</span>
+            <span class="text-btn on">Clear</span>
+          </div>
+
+          <div class="page">
+            <div class="site-header">
+              <div class="site-brand"><span class="site-mark">ES</span>Example Store</div>
+              <div class="site-nav">Cart (2)</div>
+            </div>
+            <div class="page-body">
+              <h2>Checkout</h2>
+              <p class="page-sub">Review your order before placing it.</p>
+              <div class="order-card region-selected">
+                <span class="pin in-card">2</span>
+                <h3>Order summary</h3>
+                <div class="order-row"><span>Court booking</span><span>$24.00</span></div>
+                <div class="order-row"><span>Equipment rental</span><span>$6.00</span></div>
+                <div class="order-row total"><span>Total</span><span>$30.00</span></div>
+                <div class="order-actions">
+                  <button class="page-btn secondary" type="button">Back</button>
+                  <button class="page-btn primary element-selected" type="button"><span class="pin in-button">1</span><span class="hover-label inline"><span>button.primary</span><span class="tag">Place order</span></span>Place order</button>
+                </div>
+              </div>
+            </div>
+            <div class="overlay">
+              <div class="pick-pill"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 5V4a1 1 0 0 1 1-1h1"/><path d="M11 3h1a1 1 0 0 1 1 1v1"/><path d="M3 11v1a1 1 0 0 0 1 1h1"/><path d="m10 9 3 1-1.5.7-.7 1.5L10 9Z"/></svg>Picking element <span class="esc">- Esc to stop</span></div>
+            </div>
+          </div>
+
+          <div class="selections">
+            <div class="selections-head">
+              <span class="selections-title">Selections</span><span class="count-pill">2</span>
+              <span class="head-spacer"></span>
+              <span class="clear-btn">Clear</span>
+            </div>
+            <div class="cards">
+              <div class="pick-card">
+                <div class="pick-num">1</div>
+                <div class="pick-main">
+                  <div class="pick-kicker"><span class="kind">Element</span><span>button.primary</span></div>
+                  <div class="pick-title">Place order</div>
+                  <div class="pick-meta">[data-testid="place-order"]</div>
+                </div>
+                <span class="remove-btn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m4.5 4.5 7 7"/><path d="m11.5 4.5-7 7"/></svg></span>
+                <div class="pick-comment">Use the same width as the order summary card.</div>
+              </div>
+              <div class="pick-card">
+                <div class="pick-num">2</div>
+                <div class="pick-main">
+                  <div class="pick-kicker"><span class="kind">Region</span><span>292 x 148</span></div>
+                  <div class="pick-title">Order summary block</div>
+                  <div class="pick-meta">Order summary, Court booking, Equipment rental, Total</div>
+                </div>
+                <span class="remove-btn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m4.5 4.5 7 7"/><path d="m11.5 4.5-7 7"/></svg></span>
+                <div class="pick-comment">Reduce the vertical spacing between the order rows.</div>
+              </div>
+            </div>
+            <div class="batch-footer">
+              <span class="screenshot-check"><span class="check-box on"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2.5 6.2 2.2 2.2 4.8-4.8"/></svg></span>Include screenshot <span class="scope">for Send now</span></span>
+              <div class="batch-actions">
+                <span class="btn primary">Add to prompt</span>
+                <span class="btn secondary">Send now</span>
+              </div>
+            </div>
+            <div class="privacy-foot"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.2" y="7" width="9.6" height="6.2" rx="1.7"/><path d="M5.4 7V5.4a2.6 2.6 0 0 1 5.2 0V7"/></svg>Nothing leaves this machine until you add or send it.</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="frame-block">
+        <div class="frame-label"><span>Light theme - empty state</span><span class="state">Annotator tab body</span></div>
+        <div class="frame light">
+          <div class="browser-bar">
+            <span class="icon-btn" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m10 3.5-4.5 4.5L10 12.5"/></svg></span>
+            <span class="icon-btn quiet" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg></span>
+            <span class="icon-btn" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13 2.8v2.7h-2.7"/></svg></span>
+            <div class="url-field"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.2" y="7" width="9.6" height="6.2" rx="1.7"/><path d="M5.4 7V5.4a2.6 2.6 0 0 1 5.2 0V7"/></svg><span>https://shop.example/checkout</span></div>
+            <span class="go-btn" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h9.5"/><path d="m9 4.5 3.5 3.5L9 11.5"/></svg></span>
+          </div>
+          <div class="annotator-bar">
+            <div class="mode-group">
+              <span class="mode-btn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6V4.7C3 3.8 3.8 3 4.7 3H6"/><path d="M10 3h1.3c.9 0 1.7.8 1.7 1.7V6"/><path d="M3 10v1.3c0 .9.8 1.7 1.7 1.7H6"/><path d="m10.1 9.3 3 1-1.5.7-.7 1.5-1-3.2Z"/></svg>Pick element</span>
+              <span class="mode-btn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="1.5" stroke-dasharray="2.2 2.2"/></svg>Pick region</span>
+            </div>
+            <span class="toolbar-spacer"></span>
+            <span class="text-btn"></span>
+          </div>
+          <div class="page">
+            <div class="site-header">
+              <div class="site-brand"><span class="site-mark">ES</span>Example Store</div>
+              <div class="site-nav">Cart (2)</div>
+            </div>
+            <div class="page-body">
+              <h2>Checkout</h2>
+              <p class="page-sub">Review your order before placing it.</p>
+              <div class="order-card">
+                <h3>Order summary</h3>
+                <div class="order-row"><span>Court booking</span><span>$24.00</span></div>
+                <div class="order-row"><span>Equipment rental</span><span>$6.00</span></div>
+                <div class="order-row total"><span>Total</span><span>$30.00</span></div>
+                <div class="order-actions">
+                  <button class="page-btn secondary" type="button">Back</button>
+                  <button class="page-btn primary" type="button">Place order</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="selections">
+            <div class="selections-head">
+              <span class="selections-title">Selections</span><span class="count-pill">0</span>
+              <span class="head-spacer"></span>
+            </div>
+            <div class="empty-state">
+              <div class="empty-icon"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6V4.7C3 3.8 3.8 3 4.7 3H6"/><path d="M10 3h1.3c.9 0 1.7.8 1.7 1.7V6"/><path d="M3 10v1.3c0 .9.8 1.7 1.7 1.7H6"/><path d="m10.1 9.3 3 1-1.5.7-.7 1.5-1-3.2Z"/></svg></div>
+              <div class="empty-copy">
+                <div class="empty-title">Nothing selected yet</div>
+                <div class="empty-body">Choose Pick element, then click something on the page. Or choose Pick region and drag across an area.</div>
+                <div class="empty-note">Each selection gets a comment field. Nothing is sent until you choose Add to prompt or Send now.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <section class="composer-block">
+      <div class="frame-label"><span>Composer after Add to prompt</span><span class="state">DSH conversation surface</span></div>
+      <div class="composer-card">
+        <div class="composer-copy">
+          <div class="mini-label">Add to prompt</div>
+          <h2>One compact quote,<br>full context on send.</h2>
+          <p>The composer shows a short summary. The complete structured block travels with the user's message, alongside the instruction they type.</p>
+        </div>
+        <div class="composer-preview">
+          <div class="quote-row">
+            <div class="quote-chip">
+              <svg class="quote-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 4.5h9"/><path d="M3.5 8h7"/><path d="M3.5 11.5h5"/></svg>
+              <span class="quote-label">Page selection</span>
+              <span class="quote-title">Example Store - Checkout</span>
+              <span class="quote-detail">2 items</span>
+              <span class="quote-x">x</span>
+            </div>
+          </div>
+          <div class="composer-input">
+            <span class="composer-placeholder">Ask for a change, ask a question, or add more detail...</span>
+            <span class="composer-send"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9.5"/><path d="m9 4.5 3.5 3.5L9 11.5"/></svg></span>
+          </div>
+          <div class="composer-foot"><span>Exact context stays with the message</span><span>User instruction stays separate</span></div>
+        </div>
+      </div>
+    </section>
+
+    <p class="footnote">Design concept. The implementation uses DSH theme tokens, system fonts, and original icons. Dark and light themes follow the host. The optional screenshot is off by default and is attached only when the user chooses Send now.</p>
+  </div>
+</body>
+</html>
