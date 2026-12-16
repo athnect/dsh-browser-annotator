@@ -35,7 +35,7 @@ All notable changes to Browser Annotator are recorded here. The project follows 
 
 ### Verification
 
-- **Automated:** pending final `npm run check` run on the feature branch (typecheck, guards, Vitest unit/component tests, Playwright Chromium page-agent tests, build-drift check); test counts are recorded in the final verification commit.
+- **Automated (macOS 27.2.1, Node 24.15.0):** `npm run check` passes on `feat/floating-feedback-overlay`: typecheck, repository guards (99 text files), 187 Vitest unit/component tests across 24 files, 36 Playwright Chromium page-agent tests, and the build-drift check against committed `lib/` and `dist/` artifacts.
 - **Real DSH Web client with Desktop bridge test double (macOS 27.2.1):** the local build loaded in DSH 0.3.0-rc.2, won the Browser body/title slots, connected the bridge, opened the new overlay, showed the prompt bubble, active pointer tool, and bottom toolbar, and updated visual counts from page events.
 - **Pending:** a real DSH Desktop Electron pass for the new overlay (opening the overlay, drawing on a live page, and sending a screenshot), and Windows/Ubuntu manual smoke. The existing Electron native-input, bridge, page-agent, and agent-tool suites remain green.
 
