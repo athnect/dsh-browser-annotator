@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react'
+import type { BrowserTabExecutor } from './bridge'
 
 export type Translate = (key: string, params?: Record<string, unknown>) => string
 
@@ -83,6 +84,12 @@ export interface BrowserTabProps {
   sessions: SessionsService
   fileUpload: FileUploadService
   isTabOpen?: (sessionId: string, tabId: string) => boolean
+  bridge?: BrowserBridgeHandle
+}
+
+export interface BrowserBridgeHandle {
+  registerTab(executor: BrowserTabExecutor): () => void
+  markTabActive(tabId: string): void
 }
 
 export interface WebviewElement extends HTMLElement {

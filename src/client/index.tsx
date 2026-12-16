@@ -1,6 +1,7 @@
 import { BrowserAnnotatorBody } from './BrowserAnnotatorBody'
 import { BrowserTitle } from './BrowserTitle'
 import { LegacyAnnotatorNotice } from './LegacyAnnotatorNotice'
+import { createBridgeRouter, createTabRegistry, startBridgeConnection } from './bridge'
 import { COPY, NS } from './copy'
 import { canUseDesktopBridge } from './guest-lease'
 import type { DshClientContext, DshClientPlugin } from './dsh-types'
@@ -20,6 +21,17 @@ const plugin: DshClientPlugin = {
         deps.sidebarRight.openTabs
           .getSnapshot()
           .some((tab) => tab.sessionId === sessionId && tab.tabId === tabId)
+      const registry = createTabRegistry()
+      const router = createBridgeRouter({
+        sidebarRight: deps.sidebarRight,
+        registry,
+        reply: async () => undefined,
+      })
+      deps.effect(() => startBridgeConnection({ router }), 'dsh-browser-annotator: bridge connection')
+      const bridge = {
+        registerTab: (executor: Parameters<typeof registry.register>[0]) => registry.register(executor),
+        markTabActive: (tabId: string) => registry.markActive(tabId),
+      }
 
       deps.slots.inject('sidebar.right.pane.tab', () =>
         deps.slots.register(
@@ -33,6 +45,7 @@ const plugin: DshClientPlugin = {
               sessions: deps.sessions,
               fileUpload: deps.fileUpload,
               isTabOpen,
+              bridge,
             }),
           },
           BrowserAnnotatorBody,

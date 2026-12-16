@@ -4,6 +4,7 @@ import { vi } from 'vitest'
 import { BrowserAnnotatorBody } from '../../src/client/BrowserAnnotatorBody'
 import { COPY } from '../../src/client/copy'
 import type {
+  BrowserBridgeHandle,
   BrowserTabProps,
   FileUploadService,
   ImageUploadResult,
@@ -18,6 +19,7 @@ import type {
   WebviewElement,
   WorkspaceSnapshot,
 } from '../../src/client/dsh-types'
+import type { BrowserTabExecutor } from '../../src/client/bridge'
 import type { DesktopBrowserReservationLike } from '../../src/client/guest-lease'
 import type { PageEvent, PickMode, RawSelection } from '../../src/shared/contract'
 
@@ -36,6 +38,7 @@ export interface FakeWebview extends HTMLElement {
   armedCalls: PickMode[]
   disarmCalls: number
   setMarksCalls: number
+  runHandler: ((command: Record<string, unknown>) => unknown) | null
   deferProbes: number
   pendingProbes: Array<(value: number) => void>
   loadURLs: string[]
@@ -88,6 +91,7 @@ export interface BrowserHarness {
   useTabInfo: UseTabInfo
   t: Translate
   sessionId: string
+  bridgeHandle: BrowserBridgeHandle
 }
 
 export interface BrowserHarnessOptions {
@@ -128,6 +132,7 @@ function fakeWebview(
   view.armedCalls = []
   view.disarmCalls = 0
   view.setMarksCalls = 0
+  view.runHandler = null
   view.deferProbes = 0
   view.pendingProbes = []
   view.loadURLs = []
@@ -219,6 +224,23 @@ function fakeWebview(
         })
       }
       return view.injected ? 2 : 0
+    }
+    if (code.includes('api.run(')) {
+      const match = /api\.run\(("(?:\\.|[^"\\])*")\)/.exec(code)
+      if (match === null) {
+        return JSON.stringify({ ok: false, error: { code: 'invalid-command', message: 'Invalid command.' } })
+      }
+      let command: Record<string, unknown>
+      try {
+        command = JSON.parse(JSON.parse(match[1]!)) as Record<string, unknown>
+      } catch {
+        return JSON.stringify({ ok: false, error: { code: 'invalid-command', message: 'Invalid command.' } })
+      }
+      if (view.runHandler !== null) {
+        const custom = view.runHandler(command)
+        if (custom !== undefined) return JSON.stringify(custom)
+      }
+      return JSON.stringify(defaultRun(command, view))
     }
     if (code.includes('api.drain')) return JSON.stringify(view.queue.splice(0))
     if (code.includes('api.arm(')) {
@@ -328,6 +350,16 @@ export function createBrowserHarness(options: BrowserHarnessOptions = {}): Brows
     return selector(snapshot)
   }
   const isTabOpen = (session: string, tabId: string) => tabOpen && session === sessionId && tabId === tab.id
+  const executors = new Map<string, BrowserTabExecutor>()
+  let bridgeHandle: BrowserBridgeHandle = {
+    registerTab: (executor) => {
+      executors.set(executor.tabId, executor)
+      return () => {
+        if (executors.get(executor.tabId) === executor) executors.delete(executor.tabId)
+      }
+    },
+    markTabActive: () => undefined,
+  }
 
   const createProps = (): BrowserTabProps => ({
     sessionId,
@@ -338,6 +370,7 @@ export function createBrowserHarness(options: BrowserHarnessOptions = {}): Brows
     sessions,
     fileUpload: fileUpload as unknown as FileUploadService,
     isTabOpen,
+    bridge: bridgeHandle,
   })
 
   let rendered: ReturnType<typeof render> | null = null
@@ -374,6 +407,12 @@ export function createBrowserHarness(options: BrowserHarnessOptions = {}): Brows
     useTabInfo,
     t,
     sessionId,
+    get bridgeHandle() {
+      return bridgeHandle
+    },
+    set bridgeHandle(handle: BrowserBridgeHandle) {
+      bridgeHandle = handle
+    },
   }
 
   const originalCreateElement = document.createElement.bind(document)
@@ -448,6 +487,41 @@ export function makeSelection(overrides: Partial<RawSelection> = {}): RawSelecti
     label: 'button "Place order"',
     ...overrides,
   }
+}
+
+function defaultRun(command: Record<string, unknown>, view: FakeWebview): unknown {
+  const url = view.getURL()
+  const title = view.getTitle()
+  const viewport = { width: 1280, height: 800, dpr: 1 }
+  const action = command.action
+  if (action === 'snapshot') {
+    return {
+      ok: true,
+      action: 'snapshot',
+      page: { url, title, viewport, scroll: { x: 0, y: 0 } },
+      text: 'Page text',
+      elements: [],
+      elementsTruncated: false,
+    }
+  }
+  if (action === 'annotate_ref') {
+    const selection = makeSelection({ page: { url, title, viewport } })
+    return { ok: true, action: 'annotate_ref', selection }
+  }
+  if (action === 'annotate_region') {
+    return {
+      ok: true,
+      action: 'annotate_region',
+      selection: {
+        ...makeSelection({ page: { url, title, viewport } }),
+        scope: 'region',
+        element: undefined,
+        region: { text: 'Region text' },
+        label: 'Region 100x40',
+      },
+    }
+  }
+  return { ok: false, error: { code: 'internal-error', message: 'Unsupported fake agent command.' } }
 }
 
 export function makePickEvent(overrides: Partial<RawSelection> = {}): PageEvent {

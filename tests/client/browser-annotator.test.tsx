@@ -2,18 +2,59 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DesktopBrowserReservationLike } from '../../src/client/guest-lease'
+import { createBridgeRouter, createTabRegistry, type SidebarRightLike } from '../../src/client/bridge'
+import type { BridgeCommand, BridgeReply } from '../../src/shared/bridge'
 import {
   FAILING_URL,
   INITIAL_URL,
   PAGE_TWO_URL,
   cleanupBrowserHarness,
   createBrowserHarness,
+  agentState,
+  browserUrl,
+  makePickEvent,
   selectViaUi,
   startReady,
   type BrowserHarness,
 } from './browser-harness'
 
 const NEXT_URL = 'https://shop.example/next'
+
+function toolCommand(
+  id: string,
+  name: BridgeCommand['name'],
+  args: Record<string, unknown> = {},
+  sessionId = 'session-1',
+): BridgeCommand {
+  return { v: 1, type: 'command', id, sessionId, name, args, timeoutMs: 5000 } as BridgeCommand
+}
+
+function connectToolBridge(harness: BrowserHarness) {
+  const registry = createTabRegistry()
+  const replies: BridgeReply[] = []
+  const sidebar: SidebarRightLike = {
+    mounted: { getSnapshot: () => 'session-1' },
+    isExpanded: () => true,
+    toggleExpanded: vi.fn(),
+    focus: vi.fn(),
+    openTab: (kind, options) => {
+      ;(harness.openTab as unknown as (kind: string, options: unknown) => void)(kind, options)
+    },
+  }
+  const router = createBridgeRouter({
+    sidebarRight: sidebar,
+    registry,
+    reply: async (message) => {
+      replies.push(message)
+    },
+    openWaitMs: 500,
+  })
+  harness.bridgeHandle = {
+    registerTab: (executor) => registry.register(executor),
+    markTabActive: (tabId) => registry.markActive(tabId),
+  }
+  return { registry, replies, sidebar, router }
+}
 
 function pickButton(): HTMLButtonElement {
   return screen.getByRole('button', { name: 'Pick element' }) as HTMLButtonElement
@@ -371,5 +412,139 @@ describe('Browser annotation runtime', () => {
       screen.getByText('Other page')
     })
     expect(screen.getAllByRole('article')).toHaveLength(1)
+  })
+
+  it('routes snapshot through the tool bridge, disarms manual picking, and returns pending annotations', async () => {
+    const harness = createBrowserHarness()
+    const tools = connectToolBridge(harness)
+    await startReadyTab(harness)
+    await selectViaUi(harness)
+    expect(harness.views[0]!.armed).toBe('element')
+
+    await act(async () => {
+      await tools.router.handleCommand(toolCommand('cmd-snapshot', 'snapshot'))
+    })
+    expect(harness.views[0]!.armed).toBeNull()
+    expect(pickButton().getAttribute('aria-pressed')).toBe('false')
+    expect(tools.sidebar.focus).toHaveBeenCalledWith('tab-1')
+    expect(tools.replies).toHaveLength(1)
+    expect(tools.replies[0]).toMatchObject({
+      v: 1,
+      id: 'cmd-snapshot',
+      ok: true,
+      result: {
+        page: { url: INITIAL_URL },
+        annotations: [{ id: expect.any(String), label: 'button "Place order"' }],
+      },
+    })
+  })
+
+  it('navigates through the tool bridge and returns the new page state', async () => {
+    const harness = createBrowserHarness()
+    const tools = connectToolBridge(harness)
+    await startReadyTab(harness)
+    await act(async () => {
+      await tools.router.handleCommand(
+        toolCommand('cmd-nav', 'navigate', { action: 'open', url: PAGE_TWO_URL }),
+      )
+    })
+    expect(tools.replies).toHaveLength(1)
+    expect(tools.replies[0]).toMatchObject({
+      v: 1,
+      id: 'cmd-nav',
+      ok: true,
+      result: { page: { url: PAGE_TWO_URL }, ready: true, loading: false },
+    })
+    expect(browserUrl()).toBe(PAGE_TWO_URL)
+    expect(agentState()).toBe('ready')
+  })
+
+  it('completes an interactive tool pick, adds it to the batch, and returns it', async () => {
+    const harness = createBrowserHarness()
+    const tools = connectToolBridge(harness)
+    await startReadyTab(harness)
+    const pending = tools.router.handleCommand(
+      toolCommand('cmd-pick', 'annotate', { mode: 'region', comment: 'Agent region' }),
+    )
+    await waitFor(() => {
+      if (harness.views[0]!.armed !== 'region') throw new Error('waiting for interactive arm')
+    })
+    expect(screen.getByText('An agent requested a selection; choose an element or region on the page.')).toBeTruthy()
+    harness.views[0]!.queue.push(
+      makePickEvent({
+        scope: 'region',
+        element: undefined,
+        region: { text: 'Region text' },
+        label: 'Region 100x40',
+      }),
+    )
+    await act(async () => {
+      await pending
+    })
+    expect(tools.replies[0]).toMatchObject({
+      v: 1,
+      id: 'cmd-pick',
+      ok: true,
+      result: {
+        pendingCount: 1,
+        selection: { scope: 'region', comment: 'Agent region' },
+      },
+    })
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+    await waitFor(() => {
+      expect(harness.views[0]!.armed).toBeNull()
+    })
+  })
+
+  it('cancels an interactive tool pick without leaving stale UI or a reply', async () => {
+    const harness = createBrowserHarness()
+    const tools = connectToolBridge(harness)
+    await startReadyTab(harness)
+    const pending = tools.router.handleCommand(
+      toolCommand('cmd-cancel', 'annotate', { mode: 'element', comment: '' }),
+    )
+    await waitFor(() => {
+      if (harness.views[0]!.armed !== 'element') throw new Error('waiting for interactive arm')
+    })
+    tools.router.handleCancel({ v: 1, type: 'cancel', id: 'cmd-cancel' })
+    await act(async () => {
+      await pending
+    })
+    expect(tools.replies).toHaveLength(0)
+    expect(screen.queryByText('An agent requested a selection; choose an element or region on the page.')).toBeNull()
+    expect(screen.queryAllByRole('article')).toHaveLength(0)
+    await waitFor(() => {
+      expect(harness.views[0]!.armed).toBeNull()
+    })
+  })
+
+  it('resolves an interactive tool pick as browser-hidden when the tab is hidden', async () => {
+    const harness = createBrowserHarness()
+    const tools = connectToolBridge(harness)
+    await startReadyTab(harness)
+    const pending = tools.router.handleCommand(
+      toolCommand('cmd-hidden', 'annotate', { mode: 'element', comment: '' }),
+    )
+    await waitFor(() => {
+      if (harness.views[0]!.armed !== 'element') throw new Error('waiting for interactive arm')
+    })
+    act(() => {
+      harness.setVisible(false)
+    })
+    await act(async () => {
+      await pending
+    })
+    expect(tools.replies).toEqual([
+      {
+        v: 1,
+        id: 'cmd-hidden',
+        ok: false,
+        error: expect.objectContaining({ code: 'browser-hidden' }),
+      },
+    ])
+    expect(screen.queryAllByRole('article')).toHaveLength(0)
+    await waitFor(() => {
+      expect(harness.views[0]!.armed).toBeNull()
+    })
   })
 })

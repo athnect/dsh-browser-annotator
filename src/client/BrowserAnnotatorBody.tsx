@@ -8,9 +8,20 @@ import {
   type SelectionMark,
 } from '../shared/contract'
 import { redactSecrets } from '../shared/redact'
+import { redactUrlForContext } from '../shared/url'
 import { parseAgentDrain } from '../shared/validate'
+import {
+  parseAgentRunResult,
+  type AgentRunCommand,
+  type AgentRunOutcome,
+  type AnnotationSummary,
+  type BrowserError,
+  type PageState,
+  type SnapshotPage,
+} from '../shared/tools'
 import { parseBrowserAddress } from './address'
 import { BrowserBar } from './BrowserBar'
+import { BrowserCommandFailure, createBrowserCommandHandler, type BrowserCommandHandler } from './browser-commands'
 import {
   readCheckpoint,
   removeCheckpoint,
@@ -40,6 +51,7 @@ import {
   type SelectionBatch,
 } from './selection-state'
 import type { BrowserTabProps, Translate, WebviewElement } from './dsh-types'
+import type { BrowserTabExecutor } from './bridge'
 
 type GuestState = 'acquiring' | 'ready' | 'failed' | 'unsupported'
 type AgentFailureReason =
@@ -67,6 +79,20 @@ type ExecuteOutcome =
   | { kind: 'ok'; value: unknown }
   | { kind: 'timeout' }
   | { kind: 'error' }
+  | { kind: 'cancelled' }
+
+type ExecuteOutcomeWithoutCancel = Exclude<ExecuteOutcome, { kind: 'cancelled' }>
+
+type InteractiveResult =
+  | { ok: true; selection: import('../shared/contract').PendingSelection; pendingCount: number }
+  | { ok: false; error: BrowserError }
+
+interface InteractiveRequest {
+  comment: string
+  resolve(result: InteractiveResult): void
+}
+
+const INTERACTIVE_PICK_TIMEOUT_MS = 120_000
 
 const WORKSPACE_FALLBACK_MS = 4000
 const PICK_POLL_MS = 100
@@ -79,6 +105,8 @@ const AGENT_DISARM = `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}
 const AGENT_DRAIN = `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];return api&&typeof api.drain==='function'?api.drain():'[]'})()`
 const AGENT_SET_MARKS = (marks: readonly SelectionMark[]): string =>
   `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];if(api&&typeof api.setMarks==='function')api.setMarks(${JSON.stringify(marks)});return true})()`
+const AGENT_RUN = (commandJson: string): string =>
+  `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];return api&&typeof api.run==='function'?api.run(${JSON.stringify(commandJson)}):JSON.stringify({ok:false,error:{code:'agent-unavailable',message:'The page agent is not available.'}})})()`
 const AGENT_INJECT = `${agentSource}\n;${AGENT_PROBE}`
 
 function delay(milliseconds: number): Promise<void> {
@@ -101,8 +129,36 @@ async function runAgentCommand(view: WebviewElement, code: string): Promise<unkn
   }
 }
 
-async function executeWithTimeout(view: WebviewElement, code: string): Promise<ExecuteOutcome> {
+async function executeWithTimeout(
+  view: WebviewElement,
+  code: string,
+): Promise<ExecuteOutcomeWithoutCancel> {
   let timer: number | undefined
+  const call = Promise.resolve()
+    .then(() => view.executeJavaScript(code, false))
+    .then(
+      (value): ExecuteOutcomeWithoutCancel => ({ kind: 'ok', value }),
+      (): ExecuteOutcomeWithoutCancel => ({ kind: 'error' }),
+    )
+  const timeout = new Promise<ExecuteOutcomeWithoutCancel>((resolve) => {
+    timer = window.setTimeout(() => resolve({ kind: 'timeout' }), AGENT_EXECUTE_TIMEOUT_MS)
+  })
+  try {
+    return await Promise.race([call, timeout])
+  } finally {
+    if (timer !== undefined) window.clearTimeout(timer)
+  }
+}
+
+async function executeWithSignalTimeout(
+  view: WebviewElement,
+  code: string,
+  timeoutMs: number,
+  signal: AbortSignal,
+): Promise<ExecuteOutcome> {
+  if (signal.aborted) return { kind: 'cancelled' }
+  let timer: number | undefined
+  let onAbort: (() => void) | undefined
   const call = Promise.resolve()
     .then(() => view.executeJavaScript(code, false))
     .then(
@@ -110,12 +166,17 @@ async function executeWithTimeout(view: WebviewElement, code: string): Promise<E
       (): ExecuteOutcome => ({ kind: 'error' }),
     )
   const timeout = new Promise<ExecuteOutcome>((resolve) => {
-    timer = window.setTimeout(() => resolve({ kind: 'timeout' }), AGENT_EXECUTE_TIMEOUT_MS)
+    timer = window.setTimeout(() => resolve({ kind: 'timeout' }), timeoutMs)
+  })
+  const aborted = new Promise<ExecuteOutcome>((resolve) => {
+    onAbort = () => resolve({ kind: 'cancelled' })
+    signal.addEventListener('abort', onAbort, { once: true })
   })
   try {
-    return await Promise.race([call, timeout])
+    return await Promise.race([call, timeout, aborted])
   } finally {
     if (timer !== undefined) window.clearTimeout(timer)
+    if (onAbort !== undefined) signal.removeEventListener('abort', onAbort)
   }
 }
 
@@ -179,6 +240,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
   const [status, setStatus] = React.useState<SelectionStatus | null>(null)
   const [working, setWorking] = React.useState(false)
   const [panelOpen, setPanelOpen] = React.useState(false)
+  const [agentPickActive, setAgentPickActive] = React.useState(false)
   const [restoreTarget, setRestoreTarget] = React.useState<BrowserCheckpoint | null>(() =>
     initialRaw === '' ? (readCheckpoint(localCheckpointStorage(), sessionId, tab.id) ?? null) : null,
   )
@@ -196,6 +258,16 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
   const navigateRef = React.useRef<(raw: string) => boolean>(() => false)
   const modeRef = React.useRef<PickMode | null>(mode)
   const batchRef = React.useRef(batch)
+  const guestRef = React.useRef<GuestState>(guest)
+  const tabVisibleRef = React.useRef(tab.visible !== false)
+  const loadingRef = React.useRef(loading)
+  const loadErrorRef = React.useRef(loadError)
+  const pageTitleRef = React.useRef(pageTitle)
+  const agentFailedRef = React.useRef(agentFailed)
+  const navEpochRef = React.useRef(0)
+  const lastPageRef = React.useRef<SnapshotPage | null>(null)
+  const commandHandlerRef = React.useRef<BrowserCommandHandler | null>(null)
+  const interactiveRef = React.useRef<InteractiveRequest | null>(null)
 
   tabActionsRef.current = tab.actions
   tRef.current = t
@@ -203,6 +275,12 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
   isTabOpenRef.current = props.isTabOpen
   modeRef.current = mode
   batchRef.current = batch
+  guestRef.current = guest
+  tabVisibleRef.current = tab.visible !== false
+  loadingRef.current = loading
+  loadErrorRef.current = loadError
+  pageTitleRef.current = pageTitle
+  agentFailedRef.current = agentFailed
 
   const applyMode = React.useCallback((nextMode: PickMode | null): void => {
     modeRef.current = nextMode
@@ -292,6 +370,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       if (cancelled) return
       cancelled = true
       attemptInFlight = null
+      commandHandlerRef.current?.cancelPending('cancelled')
       if (session !== null) void session.dispose()
       if (view !== null) {
         try {
@@ -327,6 +406,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
         setAgentReady(value)
         if (value) {
           localAgentFailed = false
+          agentFailedRef.current = false
           setAgentFailed(false)
           setAgentFailureReason(null)
         }
@@ -337,6 +417,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       localAgentReady = false
       localAgentFailed = true
       agentReadyRef.current = false
+      agentFailedRef.current = true
       if (!cancelled) {
         setAgentReady(false)
         setAgentFailed(true)
@@ -348,6 +429,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       epoch += 1
       attemptInFlight = null
       localAgentFailed = false
+      agentFailedRef.current = false
       if (!cancelled) {
         setAgentFailed(false)
         setAgentFailureReason(null)
@@ -372,6 +454,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
 
     const applyTitle = (rawTitle: string): void => {
       const title = redactSecrets(rawTitle).slice(0, LIMITS.maxPageTitleLength)
+      pageTitleRef.current = title
       setPageTitle(title)
       if (title !== '') setTitle(sessionId, tab.id, title)
       else removeTitle(sessionId, tab.id)
@@ -408,7 +491,10 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       try {
         await view.loadURL(target)
       } catch {
-        if (!cancelled) setLoadError(tRef.current('browser.loadFailed'))
+        if (!cancelled) {
+          loadErrorRef.current = tRef.current('browser.loadFailed')
+          setLoadError(loadErrorRef.current)
+        }
       }
     }
 
@@ -420,6 +506,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
 
     const clearManualMode = (): void => {
       if (modeRef.current === null) return
+      commandHandlerRef.current?.cancelPending('cancelled')
       modeRef.current = null
       setMode(null)
     }
@@ -519,6 +606,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
           if (cancelled) return
           const navigation = event as WebviewNavigationEvent
           if (navigation.isMainFrame === false) return
+          navEpochRef.current += 1
           clearManualMode()
           resetAgent()
         })
@@ -529,10 +617,12 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
         })
         view.addEventListener('did-start-loading', () => {
           if (cancelled) return
+          loadingRef.current = true
           setLoading(true)
         })
         view.addEventListener('did-stop-loading', () => {
           if (cancelled) return
+          loadingRef.current = false
           setLoading(false)
           syncNavigation()
           if (!localAgentReady && !localAgentFailed && attemptInFlight === null) void injectAndFlush()
@@ -541,6 +631,8 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
           if (cancelled) return
           const navigation = event as WebviewNavigationEvent
           if (navigation.isMainFrame === false) return
+          navEpochRef.current += 1
+          loadErrorRef.current = ''
           setLoadError('')
           setStatus(null)
           clearManualMode()
@@ -566,7 +658,9 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
           if (cancelled) return
           const failure = event as WebviewFailEvent
           if (failure.isMainFrame === true && failure.errorCode !== -3) {
-            setLoadError(tRef.current('browser.loadFailed'))
+            loadErrorRef.current = tRef.current('browser.loadFailed')
+            setLoadError(loadErrorRef.current)
+            loadingRef.current = false
             setLoading(false)
             epoch += 1
             attemptInFlight = null
@@ -580,6 +674,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
           if (cancelled) return
           setGuest('failed')
           setGuestError(tRef.current('browser.guestFailed'))
+          loadingRef.current = false
           setLoading(false)
           epoch += 1
           attemptInFlight = null
@@ -614,9 +709,11 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
   const navigate = (raw: string): boolean => {
     const checked = parseBrowserAddress(raw, window.location.origin)
     if (!checked.ok) {
-      setLoadError(tRef.current('browser.invalid'))
+      loadErrorRef.current = tRef.current('browser.invalid')
+      setLoadError(loadErrorRef.current)
       return false
     }
+    loadErrorRef.current = ''
     setLoadError('')
     setAddress(checked.url)
     setRestoreTarget(null)
@@ -627,7 +724,10 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     }
     pendingUrlRef.current = ''
     void view.loadURL(checked.url).catch(() => {
-      if (mountedRef.current) setLoadError(tRef.current('browser.loadFailed'))
+      if (mountedRef.current) {
+        loadErrorRef.current = tRef.current('browser.loadFailed')
+        setLoadError(loadErrorRef.current)
+      }
     })
     return true
   }
@@ -646,6 +746,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     const checked = parseBrowserAddress(address, window.location.origin)
     if (checked.ok) pendingUrlRef.current = checked.url
     setGuestError('')
+    loadErrorRef.current = ''
     setLoadError('')
     setRetryToken((value) => value + 1)
   }
@@ -687,9 +788,297 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     }
   }, [tab.actions, tab.id])
 
+  const waitForCondition = async (
+    predicate: () => boolean,
+    timeoutMs: number,
+    signal: AbortSignal,
+  ): Promise<'ok' | 'timeout' | 'aborted'> => {
+    if (signal.aborted) return 'aborted'
+    if (predicate()) return 'ok'
+    return new Promise((resolve) => {
+      const started = Date.now()
+      let timer: number | undefined
+      let settled = false
+      const cleanup = (): void => {
+        if (timer !== undefined) window.clearTimeout(timer)
+        signal.removeEventListener('abort', onAbort)
+      }
+      const finish = (result: 'ok' | 'timeout' | 'aborted'): void => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resolve(result)
+      }
+      const onAbort = (): void => finish('aborted')
+      const poll = (): void => {
+        if (signal.aborted) {
+          finish('aborted')
+          return
+        }
+        if (predicate()) {
+          finish('ok')
+          return
+        }
+        if (Date.now() - started >= timeoutMs) {
+          finish('timeout')
+          return
+        }
+        timer = window.setTimeout(poll, 25)
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      poll()
+    })
+  }
+
+  const ensureAgentForCommand = async (timeoutMs: number, signal: AbortSignal): Promise<boolean> => {
+    if (signal.aborted) return false
+    if (agentReadyRef.current) return true
+    if (agentFailedRef.current) retryInjectionRef.current?.()
+    const result = await waitForCondition(
+      () => agentReadyRef.current || agentFailedRef.current,
+      timeoutMs,
+      signal,
+    )
+    return result === 'ok' && agentReadyRef.current
+  }
+
+  const buildPageState = (): PageState => {
+    const last = lastPageRef.current
+    const matching = last !== null && last.url === currentUrlRef.current ? last : null
+    const viewport =
+      matching?.viewport ?? {
+        width: Math.max(1, Number.isFinite(window.innerWidth) ? window.innerWidth : 1),
+        height: Math.max(1, Number.isFinite(window.innerHeight) ? window.innerHeight : 1),
+        dpr: Math.max(0.1, Number.isFinite(window.devicePixelRatio) ? window.devicePixelRatio : 1),
+      }
+    const page: PageState = {
+      url: currentUrlRef.current,
+      title: pageTitleRef.current,
+      viewport,
+      scroll: matching?.scroll ?? { x: 0, y: 0 },
+      loading: loadingRef.current,
+    }
+    if (loadErrorRef.current !== '') page.error = loadErrorRef.current
+    return page
+  }
+
+  const navigateForCommand = async (
+    input: import('../shared/tools').NavigateCommandArgs,
+    signal: AbortSignal,
+  ): Promise<PageState & { ready: boolean }> => {
+    if (signal.aborted) throw new BrowserCommandFailure('cancelled', 'The browser command was cancelled.')
+    if (guestRef.current !== 'ready' || webviewRef.current === null) {
+      const guestReady = await waitForCondition(
+        () => guestRef.current === 'ready' && webviewRef.current !== null,
+        10_000,
+        signal,
+      )
+      if (guestReady === 'aborted') throw new BrowserCommandFailure('cancelled', 'The browser command was cancelled.')
+      if (guestReady === 'timeout') throw new BrowserCommandFailure('browser-not-open', 'The Browser tab did not become ready in time.')
+    }
+    const view = webviewRef.current
+    if (view === null || guestRef.current !== 'ready') {
+      throw new BrowserCommandFailure('browser-not-open', 'Open the Browser tab first.')
+    }
+    pendingUrlRef.current = ''
+    const before = navEpochRef.current
+    const fail = (error: BrowserCommandFailure): never => {
+      loadingRef.current = false
+      setLoading(false)
+      throw error
+    }
+    if (input.action === 'open') {
+      const checked = parseBrowserAddress(input.url ?? '', appOrigin)
+      if (!checked.ok) throw new BrowserCommandFailure('invalid-url', 'Enter a valid HTTP(S) address.')
+      loadingRef.current = true
+      setLoading(true)
+      try {
+        await view.loadURL(checked.url)
+      } catch {
+        fail(new BrowserCommandFailure('navigation-failed', 'The page could not be loaded.'))
+      }
+    } else if (input.action === 'back' || input.action === 'forward') {
+      const canGo = input.action === 'back' ? view.canGoBack() : view.canGoForward()
+      if (!canGo) throw new BrowserCommandFailure('navigation-failed', 'There is no page to navigate to.')
+      loadingRef.current = true
+      setLoading(true)
+      try {
+        if (input.action === 'back') view.goBack()
+        else view.goForward()
+      } catch {
+        fail(new BrowserCommandFailure('navigation-failed', 'The page could not be loaded.'))
+      }
+    } else {
+      loadingRef.current = true
+      setLoading(true)
+      try {
+        view.reload()
+      } catch {
+        fail(new BrowserCommandFailure('navigation-failed', 'The page could not be reloaded.'))
+      }
+    }
+    const started = await waitForCondition(() => navEpochRef.current > before, 10_000, signal)
+    if (started === 'aborted') fail(new BrowserCommandFailure('cancelled', 'The browser command was cancelled.'))
+    if (started === 'timeout') fail(new BrowserCommandFailure('navigation-timeout', 'The page did not start loading in time.'))
+    const loaded = await waitForCondition(() => !loadingRef.current, 10_000, signal)
+    if (loaded === 'aborted') fail(new BrowserCommandFailure('cancelled', 'The browser command was cancelled.'))
+    if (loaded === 'timeout') fail(new BrowserCommandFailure('navigation-timeout', 'The page did not finish loading in time.'))
+    if (loadErrorRef.current !== '') throw new BrowserCommandFailure('navigation-failed', loadErrorRef.current)
+    const ready = await ensureAgentForCommand(3000, signal)
+    if (signal.aborted) throw new BrowserCommandFailure('cancelled', 'The browser command was cancelled.')
+    if (!ready) {
+      if (loadErrorRef.current !== '') throw new BrowserCommandFailure('navigation-failed', loadErrorRef.current)
+      throw new BrowserCommandFailure('agent-unavailable', 'The page agent did not become ready.')
+    }
+    const page = buildPageState()
+    return { ...page, ready: true }
+  }
+
+  const runAgentForCommand = async (command: AgentRunCommand, signal: AbortSignal): Promise<AgentRunOutcome> => {
+    if (signal.aborted) {
+      return { ok: false, error: { code: 'cancelled', message: 'The browser command was cancelled.' } }
+    }
+    const view = webviewRef.current
+    if (view === null || typeof view.executeJavaScript !== 'function') {
+      return { ok: false, error: { code: 'agent-unavailable', message: 'The page agent is not available.' } }
+    }
+    const code = AGENT_RUN(JSON.stringify(command))
+    const outcome = await executeWithSignalTimeout(view, code, 5000, signal)
+    if (outcome.kind === 'cancelled') {
+      return { ok: false, error: { code: 'cancelled', message: 'The browser command was cancelled.' } }
+    }
+    if (outcome.kind === 'timeout') {
+      return { ok: false, error: { code: 'timeout', message: 'The page did not respond in time.' } }
+    }
+    if (outcome.kind === 'error') {
+      return { ok: false, error: { code: 'agent-unavailable', message: 'The page agent could not run the command.' } }
+    }
+    if (typeof outcome.value !== 'string') {
+      return { ok: false, error: { code: 'internal-error', message: 'The page returned an invalid result.' } }
+    }
+    let raw: unknown
+    try {
+      raw = JSON.parse(outcome.value) as unknown
+    } catch {
+      return { ok: false, error: { code: 'internal-error', message: 'The page returned an invalid result.' } }
+    }
+    const parsed = parseAgentRunResult(command, raw)
+    if (parsed === null) {
+      return { ok: false, error: { code: 'internal-error', message: 'The page returned an invalid result.' } }
+    }
+    if (parsed.ok && parsed.action === 'snapshot') lastPageRef.current = parsed.page
+    return parsed
+  }
+
+  const batchSummaries = (): AnnotationSummary[] =>
+    batchRef.current.items.map((item) => ({
+      id: item.id,
+      order: item.order,
+      scope: item.scope,
+      label: item.label,
+      pageTitle: item.page.title,
+      pageUrl: redactUrlForContext(item.page.url),
+      comment: item.comment,
+      capturedAt: item.capturedAt,
+      locatorCount: item.element?.locators.length ?? 0,
+    }))
+
+  const addBatchSelection = (
+    raw: import('../shared/contract').RawSelection,
+    comment: string,
+  ): { ok: true; selection: import('../shared/contract').PendingSelection; pendingCount: number } | { ok: false; error: BrowserError } => {
+    if (batchRef.current.items.length >= LIMITS.maxItems) {
+      return { ok: false, error: { code: 'selection-limit', message: 'Selection limit reached (12).' } }
+    }
+    const added = addSelection(batchRef.current, raw, {
+      id: createSelectionId(),
+      capturedAt: new Date().toISOString(),
+    })
+    if (!added.added) {
+      return { ok: false, error: { code: 'selection-limit', message: 'Selection limit reached (12).' } }
+    }
+    let next = added.batch
+    const id = next.items[next.items.length - 1]!.id
+    if (comment !== '') next = changeComment(next, id, comment)
+    const selection = next.items.find((item) => item.id === id)!
+    batchRef.current = next
+    setBatch(next)
+    setPanelOpen(true)
+    setStatus(null)
+    return { ok: true, selection, pendingCount: next.items.length }
+  }
+
+  const finishInteractive = (result: InteractiveResult): void => {
+    const active = interactiveRef.current
+    if (active === null) return
+    interactiveRef.current = null
+    modeRef.current = null
+    setMode(null)
+    setAgentPickActive(false)
+    setStatus(null)
+    const view = webviewRef.current
+    if (view !== null && agentReadyRef.current) void runAgentCommand(view, AGENT_DISARM)
+    active.resolve(result)
+  }
+
+  const pickInteractive = async (
+    pickMode: PickMode,
+    comment: string,
+    signal: AbortSignal,
+  ): Promise<InteractiveResult> => {
+    if (signal.aborted) {
+      return { ok: false, error: { code: 'cancelled', message: 'The selection was cancelled.' } }
+    }
+    if (!tabVisibleRef.current || guestRef.current !== 'ready') {
+      return { ok: false, error: { code: 'browser-hidden', message: 'The Browser tab is not visible.' } }
+    }
+    if (!agentReadyRef.current) {
+      const ready = await ensureAgentForCommand(3000, signal)
+      if (signal.aborted) return { ok: false, error: { code: 'cancelled', message: 'The selection was cancelled.' } }
+      if (!ready) {
+        return { ok: false, error: { code: 'agent-unavailable', message: 'The page agent is not ready.' } }
+      }
+    }
+    if (interactiveRef.current !== null) {
+      return { ok: false, error: { code: 'browser-busy', message: 'A selection request is already active.' } }
+    }
+    return new Promise<InteractiveResult>((resolve) => {
+      let timer: number | undefined
+      let settled = false
+      const onAbort = (): void => {
+        finishInteractive({ ok: false, error: { code: 'cancelled', message: 'The selection was cancelled.' } })
+      }
+      const cleanup = (): void => {
+        if (timer !== undefined) {
+          window.clearTimeout(timer)
+          timer = undefined
+        }
+        signal.removeEventListener('abort', onAbort)
+      }
+      const settle = (result: InteractiveResult): void => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resolve(result)
+      }
+      interactiveRef.current = { comment, resolve: settle }
+      setAgentPickActive(true)
+      setStatus({ text: tRef.current('pick.agentRequested'), tone: 'info' })
+      applyMode(pickMode)
+      signal.addEventListener('abort', onAbort, { once: true })
+      timer = window.setTimeout(() => {
+        finishInteractive({ ok: false, error: { code: 'timeout', message: 'The selection request timed out.' } })
+      }, INTERACTIVE_PICK_TIMEOUT_MS)
+      if (signal.aborted) onAbort()
+    })
+  }
+
   React.useEffect(() => {
-    if (tab.visible !== false || modeRef.current === null) return
-    applyMode(null)
+    if (tab.visible !== false) return
+    if (interactiveRef.current !== null || modeRef.current !== null) {
+      commandHandlerRef.current?.cancelPending('browser-hidden')
+      if (modeRef.current !== null) applyMode(null)
+    }
   }, [tab.visible, applyMode])
 
   React.useEffect(() => {
@@ -711,6 +1100,20 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
           }
           for (const event of parsed.events) {
             if (event.type === 'pick') {
+              const activeInteractive = interactiveRef.current
+              if (activeInteractive !== null) {
+                const added = addBatchSelection(event.selection, activeInteractive.comment)
+                if (added.ok) {
+                  finishInteractive({
+                    ok: true,
+                    selection: added.selection,
+                    pendingCount: added.pendingCount,
+                  })
+                } else {
+                  finishInteractive({ ok: false, error: added.error })
+                }
+                continue
+              }
               const wasEmpty = batchRef.current.items.length === 0
               const result = addSelection(batchRef.current, event.selection, {
                 id: createSelectionId(),
@@ -725,10 +1128,24 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
                 if (parsed.dropped === 0) setStatus(null)
               }
             } else if (event.type === 'cancel') {
-              modeRef.current = null
-              setMode(null)
+              if (interactiveRef.current !== null) {
+                finishInteractive({
+                  ok: false,
+                  error: { code: 'cancelled', message: 'The selection was cancelled.' },
+                })
+              } else {
+                modeRef.current = null
+                setMode(null)
+              }
             } else if (event.type === 'error') {
-              setStatus({ text: tRef.current('pick.agentError'), tone: 'error' })
+              if (interactiveRef.current !== null) {
+                finishInteractive({
+                  ok: false,
+                  error: { code: 'agent-unavailable', message: 'The page could not complete the selection.' },
+                })
+              } else {
+                setStatus({ text: tRef.current('pick.agentError'), tone: 'error' })
+              }
             }
           }
         })
@@ -888,6 +1305,83 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     }
   }
 
+  if (commandHandlerRef.current === null) {
+    const commandBatch = {
+      list: () => batchRef.current.items,
+      add: (raw: import('../shared/contract').RawSelection, comment: string) => addBatchSelection(raw, comment),
+      remove: (id: string) => {
+        const next = removeSelection(batchRef.current, id)
+        if (next === batchRef.current) return false
+        batchRef.current = next
+        setBatch(next)
+        setStatus(null)
+        return true
+      },
+      clear: () => {
+        const next = clearBatch(batchRef.current)
+        batchRef.current = next
+        setBatch(next)
+      },
+      summaries: () => batchSummaries(),
+    }
+    commandHandlerRef.current = createBrowserCommandHandler({
+      sessionId,
+      tabId: tab.id,
+      isVisible: () =>
+        tabVisibleRef.current,
+      activate: () => {
+        try {
+          webviewRef.current?.focus()
+        } catch {
+          // The guest may be gone.
+        }
+      },
+      page: buildPageState,
+      navigate: navigateForCommand,
+      ensureAgent: ensureAgentForCommand,
+      runAgent: runAgentForCommand,
+      batch: commandBatch,
+      pickInteractive,
+    })
+  }
+
+  const bridgeHandle = props.bridge
+  React.useEffect(() => {
+    if (bridgeHandle === undefined) return undefined
+    const executor: BrowserTabExecutor = {
+      tabId: tab.id,
+      sessionId,
+      isVisible: () =>
+        tabVisibleRef.current,
+      activate: () => {
+        try {
+          webviewRef.current?.focus()
+        } catch {
+          // The guest may be gone.
+        }
+      },
+      execute: async (name, args, signal) => {
+        if (modeRef.current !== null) {
+          commandHandlerRef.current?.cancelPending('cancelled')
+          modeRef.current = null
+          setMode(null)
+          setStatus(null)
+          if (webviewRef.current !== null && agentReadyRef.current) {
+            await runAgentCommand(webviewRef.current, AGENT_DISARM)
+          }
+        }
+        return commandHandlerRef.current!.execute(name, args, signal)
+      },
+    }
+    const dispose = bridgeHandle.registerTab(executor)
+    bridgeHandle.markTabActive(tab.id)
+    return dispose
+  }, [sessionId, tab.id])
+
+  React.useEffect(() => {
+    props.bridge?.markTabActive(tab.id)
+  }, [currentUrl, props.bridge, tab.id])
+
   const externalUrl =
     currentUrl !== '' && parseBrowserAddress(currentUrl, window.location.origin).ok ? currentUrl : undefined
   const openExternal =
@@ -939,12 +1433,15 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
               : t('browser.agentPreparing')
   const agentFailureText =
     agentFailureReason === null ? t('browser.agentUnavailable') : t(`browser.agentFailure.${agentFailureReason}`)
+  const rowStatusText = agentPickActive ? t('pick.agentRequested') : agentStatusText
 
   return (
     <div
       className="dsh-browser-annotator-root"
       data-browser-agent={agentState}
       data-browser-url={currentUrl}
+      onPointerDown={() => props.bridge?.markTabActive(tab.id)}
+      onFocus={() => props.bridge?.markTabActive(tab.id)}
     >
       <style>{STYLES}</style>
       <BrowserBar
@@ -990,7 +1487,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
               : t('selections.countMany', { count: batch.items.length })}
         </button>
         <span className="dsh-browser-annotator-annotation-row__status" role="status">
-          {agentStatusText}
+          {rowStatusText}
         </span>
       </div>
       {guest === 'ready' && agentFailed ? (

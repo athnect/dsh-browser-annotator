@@ -46,6 +46,7 @@ export const COPY = {
   'pick.armedRegion': 'Picking region',
   'pick.off': 'Picking is off',
   'pick.hint': 'Pick an element or drag a region on the page.',
+  'pick.agentRequested': 'An agent requested a selection; choose an element or region on the page.',
   'pick.malformed': 'A page selection could not be read.',
   'pick.agentError': 'The page could not complete the selection.',
   'selections.title': 'Selections',
