@@ -1,6 +1,7 @@
 import { LIMITS, type PendingSelection, type RawSelection } from '../shared/contract'
 import type { BridgeCommandOutcome } from '../shared/bridge'
 import {
+  PRESS_KEYS,
   parseAgentRunResult,
   parseCommandResult,
   type AgentRunCommand,
@@ -8,19 +9,19 @@ import {
   type AnnotationSummary,
   type AnnotateCommandArgs,
   type AnnotationsCommandArgs,
-  type AnnotationsCommandResult,
   type BridgeCommandName,
   type BrowserError,
   type BrowserErrorCode,
+  type ClickCommandArgs,
   type CommandArgs,
   type CommandResult,
   type NavigateCommandArgs,
+  type PressKey,
+  type PressKeyCommandArgs,
+  type ScrollCommandArgs,
   type SnapshotCommandArgs,
   type SnapshotCommandResult,
   type TypeCommandArgs,
-  type ClickCommandArgs,
-  type PressKeyCommandArgs,
-  type ScrollCommandArgs,
 } from '../shared/tools'
 
 export class BrowserCommandFailure extends Error {
@@ -60,6 +61,12 @@ export interface BrowserCommandDeps {
     | { ok: true; selection: PendingSelection; pendingCount: number }
     | { ok: false; error: BrowserError }
   >
+  native: {
+    available(): boolean
+    click(center: { x: number; y: number }): Promise<boolean>
+    insertText(text: string): Promise<boolean>
+    pressKey(key: PressKey): Promise<void>
+  }
 }
 
 export interface BrowserCommandHandler {
@@ -71,6 +78,8 @@ interface ActiveInteractive {
   controller: AbortController
   pendingCode: BrowserErrorCode | null
 }
+
+const REF_PATTERN = /^e[1-9][0-9]*$/
 
 function failure(code: BrowserErrorCode, message: string): BridgeCommandOutcome {
   return { ok: false, error: { code, message: message.slice(0, LIMITS.maxErrorLength) } }
@@ -247,6 +256,166 @@ export function createBrowserCommandHandler(deps: BrowserCommandDeps): BrowserCo
     return validated('annotations', { count: full.length, items: full })
   }
 
+  async function click(args: ClickCommandArgs, signal: AbortSignal): Promise<BridgeCommandOutcome> {
+    if (signal.aborted) return failure('cancelled', 'The browser command was cancelled.')
+    if (!REF_PATTERN.test(args.ref)) return failure('invalid-target', 'A snapshot element reference is required.')
+    const notReady = await ensureAgent(deps, signal)
+    if (notReady !== null) return notReady
+    const prepared = await runAgentChecked(deps, { action: 'prepare_click', ref: args.ref }, signal)
+    if (!prepared.ok) return prepared.result
+    if (prepared.outcome.action !== 'prepare_click') {
+      return failure('internal-error', 'The page returned an unexpected click target.')
+    }
+    let via: 'native' | 'dom' = 'dom'
+    if (deps.native.available()) {
+      let clicked = false
+      try {
+        clicked = await deps.native.click(prepared.outcome.center)
+      } catch {
+        clicked = false
+      }
+      if (clicked) via = 'native'
+    }
+    if (signal.aborted) return failure('cancelled', 'The browser command was cancelled.')
+    if (via === 'dom') {
+      const fallback = await runAgentChecked(deps, { action: 'click_fallback', ref: args.ref }, signal)
+      if (!fallback.ok) return fallback.result
+      if (fallback.outcome.action !== 'click_fallback') {
+        return failure('internal-error', 'The page returned an unexpected click result.')
+      }
+    }
+    return validated('click', { target: prepared.outcome.target, via, page: deps.page() })
+  }
+
+  async function typeText(args: TypeCommandArgs, signal: AbortSignal): Promise<BridgeCommandOutcome> {
+    if (signal.aborted) return failure('cancelled', 'The browser command was cancelled.')
+    if (!REF_PATTERN.test(args.ref)) return failure('invalid-target', 'A snapshot element reference is required.')
+    if (args.text.length > LIMITS.maxTypeTextLength) {
+      return failure('invalid-command', `Text is longer than ${LIMITS.maxTypeTextLength} characters.`)
+    }
+    if (typeof args.submit !== 'boolean') return failure('invalid-command', 'The submit flag must be a boolean.')
+    const notReady = await ensureAgent(deps, signal)
+    if (notReady !== null) return notReady
+    const prepared = await runAgentChecked(deps, { action: 'prepare_type', ref: args.ref }, signal)
+    if (!prepared.ok) return prepared.result
+    if (prepared.outcome.action !== 'prepare_type') {
+      return failure('internal-error', 'The page returned an unexpected typing target.')
+    }
+    let inserted = false
+    if (deps.native.available()) {
+      try {
+        inserted = await deps.native.insertText(args.text)
+      } catch {
+        inserted = false
+      }
+    }
+    if (!inserted) {
+      const fallback = await runAgentChecked(
+        deps,
+        { action: 'type_fallback', ref: args.ref, text: args.text },
+        signal,
+      )
+      if (!fallback.ok) return fallback.result
+      if (fallback.outcome.action !== 'type_fallback') {
+        return failure('internal-error', 'The page returned an unexpected typing result.')
+      }
+    }
+    if (signal.aborted) return failure('cancelled', 'The browser command was cancelled.')
+    let submitted = false
+    if (args.submit) {
+      let nativeSubmitted = false
+      if (deps.native.available()) {
+        try {
+          await deps.native.pressKey('Enter')
+          nativeSubmitted = true
+        } catch {
+          nativeSubmitted = false
+        }
+      }
+      if (!nativeSubmitted) {
+        const fallback = await runAgentChecked(deps, { action: 'press_fallback', key: 'Enter' }, signal)
+        if (!fallback.ok) return fallback.result
+        if (fallback.outcome.action !== 'press_fallback') {
+          return failure('internal-error', 'The page returned an unexpected submit result.')
+        }
+      }
+      submitted = true
+    }
+    return validated('type', {
+      target: prepared.outcome.target,
+      insertedLength: args.text.length,
+      submitted,
+      page: deps.page(),
+    })
+  }
+
+  async function pressKey(args: PressKeyCommandArgs, signal: AbortSignal): Promise<BridgeCommandOutcome> {
+    if (signal.aborted) return failure('cancelled', 'The browser command was cancelled.')
+    if (!(PRESS_KEYS as readonly string[]).includes(args.key)) {
+      return failure('invalid-command', 'That key is not supported.')
+    }
+    const notReady = await ensureAgent(deps, signal)
+    if (notReady !== null) return notReady
+    let via: 'native' | 'dom' = 'dom'
+    let pressed = false
+    if (deps.native.available()) {
+      try {
+        await deps.native.pressKey(args.key)
+        pressed = true
+      } catch {
+        pressed = false
+      }
+    }
+    if (signal.aborted) return failure('cancelled', 'The browser command was cancelled.')
+    if (pressed) {
+      via = 'native'
+    } else {
+      const fallback = await runAgentChecked(deps, { action: 'press_fallback', key: args.key }, signal)
+      if (!fallback.ok) return fallback.result
+      if (fallback.outcome.action !== 'press_fallback') {
+        return failure('internal-error', 'The page returned an unexpected key result.')
+      }
+    }
+    return validated('press_key', { key: args.key, via, page: deps.page() })
+  }
+
+  async function scroll(args: ScrollCommandArgs, signal: AbortSignal): Promise<BridgeCommandOutcome> {
+    if (signal.aborted) return failure('cancelled', 'The browser command was cancelled.')
+    const hasRef = args.ref !== undefined
+    const hasDirection = args.direction !== undefined
+    if (hasRef === hasDirection) {
+      return failure('invalid-command', 'Supply exactly one of ref or direction.')
+    }
+    let command: AgentRunCommand
+    if (hasRef) {
+      if (!REF_PATTERN.test(args.ref!)) return failure('invalid-target', 'A snapshot element reference is required.')
+      if (args.amount !== undefined) return failure('invalid-command', 'An element scroll does not take an amount.')
+      command = { action: 'scroll', ref: args.ref! }
+    } else {
+      const direction = args.direction!
+      if (direction !== 'up' && direction !== 'down' && direction !== 'left' && direction !== 'right') {
+        return failure('invalid-command', 'That scroll direction is not supported.')
+      }
+      const amount = args.amount ?? 600
+      if (!Number.isInteger(amount) || amount < 1 || amount > LIMITS.maxScrollAmount) {
+        return failure('invalid-command', `Scroll amount must be between 1 and ${LIMITS.maxScrollAmount}.`)
+      }
+      command = { action: 'scroll', direction, amount }
+    }
+    const notReady = await ensureAgent(deps, signal)
+    if (notReady !== null) return notReady
+    const checked = await runAgentChecked(deps, command, signal)
+    if (!checked.ok) return checked.result
+    if (checked.outcome.action !== 'scroll') {
+      return failure('internal-error', 'The page returned an unexpected scroll result.')
+    }
+    return validated('scroll', {
+      scroll: checked.outcome.scroll,
+      page: deps.page(),
+      ...(checked.outcome.target !== undefined ? { target: checked.outcome.target } : {}),
+    })
+  }
+
   async function dispatch(
     name: BridgeCommandName,
     args: CommandArgs,
@@ -263,10 +432,13 @@ export function createBrowserCommandHandler(deps: BrowserCommandDeps): BrowserCo
       case 'annotations':
         return annotations(args as AnnotationsCommandArgs, signal)
       case 'click':
+        return click(args as ClickCommandArgs, signal)
       case 'type':
+        return typeText(args as TypeCommandArgs, signal)
       case 'press_key':
+        return pressKey(args as PressKeyCommandArgs, signal)
       case 'scroll':
-        return failure('internal-error', 'This browser command is not available yet.')
+        return scroll(args as ScrollCommandArgs, signal)
     }
   }
 

@@ -32,6 +32,7 @@ import {
 import { STYLES } from './styles'
 import { removeTitle, setTitle } from './title-store'
 import { GuestLeaseSession, desktopBridge, storageAccountFor } from './guest-lease'
+import { clickInputEvents, hasNativeInput, keyDownUpEvents } from './native-input'
 import { SelectionPanel, type SelectionStatus } from './SelectionPanel'
 import { SelectionToolbar } from './SelectionToolbar'
 import {
@@ -1342,6 +1343,39 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       runAgent: runAgentForCommand,
       batch: commandBatch,
       pickInteractive,
+      native: {
+        available: () => {
+          const view = webviewRef.current
+          return view !== null && hasNativeInput(view)
+        },
+        click: async (center) => {
+          const view = webviewRef.current
+          if (view === null || !hasNativeInput(view) || typeof view.sendInputEvent !== 'function') return false
+          try {
+            for (const event of clickInputEvents(center)) await view.sendInputEvent(event)
+            return true
+          } catch {
+            return false
+          }
+        },
+        insertText: async (text) => {
+          const view = webviewRef.current
+          if (view === null || typeof view.insertText !== 'function') return false
+          try {
+            await view.insertText(text)
+            return true
+          } catch {
+            return false
+          }
+        },
+        pressKey: async (key) => {
+          const view = webviewRef.current
+          if (view === null || typeof view.sendInputEvent !== 'function') {
+            throw new Error('Native key input is unavailable.')
+          }
+          for (const event of keyDownUpEvents(key)) await view.sendInputEvent(event)
+        },
+      },
     })
   }
 

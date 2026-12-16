@@ -92,6 +92,12 @@ function setup(overrides: Partial<BrowserCommandDeps> = {}) {
     runAgent: vi.fn(async () => ({ ok: false as const, error: { code: 'internal-error' as const, message: 'unused' } })),
     batch,
     pickInteractive: vi.fn(),
+    native: {
+      available: vi.fn(() => false),
+      click: vi.fn(async () => true),
+      insertText: vi.fn(async () => true),
+      pressKey: vi.fn(async () => {}),
+    },
     ...overrides,
   }
   return { deps, batch, batchItems }
@@ -366,5 +372,238 @@ describe('Browser command handler core', () => {
       ok: false,
       error: { code: 'cancelled' },
     })
+  })
+})
+
+function agentOutcomes(outcomes: Partial<Record<AgentRunCommand['action'], AgentRunOutcome>>) {
+  return vi.fn(async (command: AgentRunCommand): Promise<AgentRunOutcome> => {
+    const outcome = outcomes[command.action]
+    return outcome ?? { ok: false, error: { code: 'internal-error', message: 'unexpected agent command' } }
+  })
+}
+
+const target = { ref: 'e1', label: 'button "Save"' }
+
+describe('Browser interaction commands', () => {
+  it('clicks natively when available and falls back when native input is absent', async () => {
+    const native = {
+      available: vi.fn(() => true),
+      click: vi.fn(async () => true),
+      insertText: vi.fn(async () => true),
+      pressKey: vi.fn(async () => {}),
+    }
+    const nativeRun = setup({
+      native,
+      runAgent: agentOutcomes({
+        prepare_click: {
+          ok: true,
+          action: 'prepare_click',
+          target,
+          center: { x: 60, y: 40 },
+        },
+      }),
+    })
+    expect(await execute(nativeRun.deps, 'click', { ref: 'e1' })).toMatchObject({
+      ok: true,
+      result: { target, via: 'native', page: pageState },
+    })
+    expect(native.click).toHaveBeenCalledWith({ x: 60, y: 40 })
+    expect(nativeRun.deps.runAgent).toHaveBeenCalledTimes(1)
+
+    const fallbackRun = setup({
+      native: { ...native, available: vi.fn(() => false) },
+      runAgent: agentOutcomes({
+        prepare_click: { ok: true, action: 'prepare_click', target, center: { x: 60, y: 40 } },
+        click_fallback: { ok: true, action: 'click_fallback', target },
+      }),
+    })
+    native.click.mockClear()
+    expect(await execute(fallbackRun.deps, 'click', { ref: 'e1' })).toMatchObject({
+      ok: true,
+      result: { target, via: 'dom' },
+    })
+    expect(fallbackRun.deps.native.click).not.toHaveBeenCalled()
+    expect(fallbackRun.deps.runAgent).toHaveBeenLastCalledWith(
+      { action: 'click_fallback', ref: 'e1' },
+      expect.any(AbortSignal),
+    )
+
+    const blocked = setup({
+      runAgent: agentOutcomes({
+        prepare_click: { ok: false, error: { code: 'target-disabled', message: 'Disabled.' } },
+      }),
+    })
+    blocked.deps.native.available = vi.fn(() => true)
+    expect(await execute(blocked.deps, 'click', { ref: 'e1' })).toMatchObject({
+      ok: false,
+      error: { code: 'target-disabled' },
+    })
+    expect(blocked.deps.native.click).not.toHaveBeenCalled()
+  })
+
+  it('types with native insertText, submits, and falls back without native input', async () => {
+    const native = {
+      available: vi.fn(() => true),
+      click: vi.fn(async () => true),
+      insertText: vi.fn(async () => true),
+      pressKey: vi.fn(async () => {}),
+    }
+    const nativeRun = setup({
+      native,
+      runAgent: agentOutcomes({
+        prepare_type: { ok: true, action: 'prepare_type', target },
+      }),
+    })
+    expect(
+      await execute(nativeRun.deps, 'type', { ref: 'e1', text: 'Hello', submit: true }),
+    ).toMatchObject({
+      ok: true,
+      result: { target, insertedLength: 5, submitted: true, page: pageState },
+    })
+    expect(native.insertText).toHaveBeenCalledWith('Hello')
+    expect(native.pressKey).toHaveBeenCalledWith('Enter')
+
+    const fallbackRun = setup({
+      native: { ...native, available: vi.fn(() => false) },
+      runAgent: agentOutcomes({
+        prepare_type: { ok: true, action: 'prepare_type', target },
+        type_fallback: { ok: true, action: 'type_fallback', target, length: 5 },
+      }),
+    })
+    native.insertText.mockClear()
+    expect(
+      await execute(fallbackRun.deps, 'type', { ref: 'e1', text: 'Hello', submit: false }),
+    ).toMatchObject({
+      ok: true,
+      result: { insertedLength: 5, submitted: false },
+    })
+    expect(fallbackRun.deps.native.insertText).not.toHaveBeenCalled()
+
+    const submitFallback = setup({
+      native: {
+        ...native,
+        pressKey: vi.fn(async () => {
+          throw new Error('no native key')
+        }),
+      },
+      runAgent: agentOutcomes({
+        prepare_type: { ok: true, action: 'prepare_type', target },
+        press_fallback: { ok: true, action: 'press_fallback', key: 'Enter' },
+      }),
+    })
+    expect(
+      await execute(submitFallback.deps, 'type', { ref: 'e1', text: 'Hello', submit: true }),
+    ).toMatchObject({
+      ok: true,
+      result: { submitted: true },
+    })
+    expect(submitFallback.deps.runAgent).toHaveBeenLastCalledWith(
+      { action: 'press_fallback', key: 'Enter' },
+      expect.any(AbortSignal),
+    )
+
+    const oversized = setup()
+    expect(
+      await execute(oversized.deps, 'type', { ref: 'e1', text: 'x'.repeat(LIMITS.maxTypeTextLength + 1), submit: false }),
+    ).toMatchObject({ ok: false, error: { code: 'invalid-command' } })
+    expect(oversized.deps.native.insertText).not.toHaveBeenCalled()
+    expect(oversized.deps.runAgent).not.toHaveBeenCalled()
+
+    const blocked = setup({
+      native,
+      runAgent: agentOutcomes({
+        prepare_type: { ok: false, error: { code: 'target-not-editable', message: 'Not editable.' } },
+      }),
+    })
+    native.insertText.mockClear()
+    expect(
+      await execute(blocked.deps, 'type', { ref: 'e1', text: 'secret', submit: false }),
+    ).toMatchObject({
+      ok: false,
+      error: { code: 'target-not-editable' },
+    })
+    expect(blocked.deps.native.insertText).not.toHaveBeenCalled()
+  })
+
+  it('presses keys natively or through the page fallback and rejects invalid keys', async () => {
+    const native = {
+      available: vi.fn(() => true),
+      click: vi.fn(async () => true),
+      insertText: vi.fn(async () => true),
+      pressKey: vi.fn(async () => {}),
+    }
+    const nativeRun = setup({ native })
+    expect(await execute(nativeRun.deps, 'press_key', { key: 'ArrowDown' })).toMatchObject({
+      ok: true,
+      result: { key: 'ArrowDown', via: 'native', page: pageState },
+    })
+    expect(native.pressKey).toHaveBeenCalledWith('ArrowDown')
+    expect(nativeRun.deps.runAgent).not.toHaveBeenCalled()
+
+    const fallbackRun = setup({
+      native: { ...native, available: vi.fn(() => false) },
+      runAgent: agentOutcomes({ press_fallback: { ok: true, action: 'press_fallback', key: 'Tab' } }),
+    })
+    expect(await execute(fallbackRun.deps, 'press_key', { key: 'Tab' })).toMatchObject({
+      ok: true,
+      result: { key: 'Tab', via: 'dom' },
+    })
+    expect(fallbackRun.deps.runAgent).toHaveBeenCalledWith(
+      { action: 'press_fallback', key: 'Tab' },
+      expect.any(AbortSignal),
+    )
+
+    const invalid = setup()
+    expect(await execute(invalid.deps, 'press_key', { key: 'F1' as never })).toMatchObject({
+      ok: false,
+      error: { code: 'invalid-command' },
+    })
+    expect(invalid.deps.native.pressKey).not.toHaveBeenCalled()
+    expect(invalid.deps.runAgent).not.toHaveBeenCalled()
+  })
+
+  it('scrolls by direction or ref and validates scroll arguments', async () => {
+    const run = setup({
+      runAgent: agentOutcomes({
+        scroll: { ok: true, action: 'scroll', scroll: { x: 0, y: 600 } },
+      }),
+    })
+    expect(await execute(run.deps, 'scroll', { direction: 'down', amount: 600 })).toMatchObject({
+      ok: true,
+      result: { scroll: { x: 0, y: 600 }, page: pageState },
+    })
+    expect(run.deps.runAgent).toHaveBeenCalledWith(
+      { action: 'scroll', direction: 'down', amount: 600 },
+      expect.any(AbortSignal),
+    )
+
+    const byRef = setup({
+      runAgent: agentOutcomes({
+        scroll: { ok: true, action: 'scroll', scroll: { x: 0, y: 120 }, target },
+      }),
+    })
+    expect(await execute(byRef.deps, 'scroll', { ref: 'e1' })).toMatchObject({
+      ok: true,
+      result: { scroll: { x: 0, y: 120 }, target },
+    })
+    expect(byRef.deps.runAgent).toHaveBeenCalledWith(
+      { action: 'scroll', ref: 'e1' },
+      expect.any(AbortSignal),
+    )
+
+    for (const args of [
+      {},
+      { ref: 'e1', direction: 'down' },
+      { ref: 'button' },
+      { direction: 'down', amount: 5001 },
+      { direction: 'sideways' },
+    ]) {
+      const invalid = setup()
+      expect(await execute(invalid.deps, 'scroll', args as never)).toMatchObject({
+        ok: false,
+        error: { code: expect.stringMatching(/invalid-command|invalid-target/) },
+      })
+      expect(invalid.deps.runAgent).not.toHaveBeenCalled()
+    }
   })
 })

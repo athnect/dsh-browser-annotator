@@ -53,6 +53,8 @@ export interface FakeWebview extends HTMLElement {
   reload(): void
   executeJavaScript: ReturnType<typeof vi.fn>
   capturePage: ReturnType<typeof vi.fn>
+  sendInputEvent: ReturnType<typeof vi.fn> | undefined
+  insertText: ReturnType<typeof vi.fn> | undefined
   reloadCalls: number
   goBackCalls: number
   goForwardCalls: number
@@ -266,6 +268,8 @@ function fakeWebview(
     if (view.captureFails) throw new Error('capture failed')
     return { toDataURL: () => PNG_DATA_URL }
   })
+  view.sendInputEvent = undefined
+  view.insertText = undefined
 
   harness.views.push(view)
   return view
@@ -519,6 +523,39 @@ function defaultRun(command: Record<string, unknown>, view: FakeWebview): unknow
         region: { text: 'Region text' },
         label: 'Region 100x40',
       },
+    }
+  }
+  if (action === 'prepare_click') {
+    return {
+      ok: true,
+      action: 'prepare_click',
+      target: { ref: command.ref, label: 'button "Place order"' },
+      center: { x: 60, y: 40 },
+    }
+  }
+  if (action === 'click_fallback') {
+    return { ok: true, action: 'click_fallback', target: { ref: command.ref, label: 'button "Place order"' } }
+  }
+  if (action === 'prepare_type') {
+    return { ok: true, action: 'prepare_type', target: { ref: command.ref, label: 'input "Title"' } }
+  }
+  if (action === 'type_fallback') {
+    return {
+      ok: true,
+      action: 'type_fallback',
+      target: { ref: command.ref, label: 'input "Title"' },
+      length: typeof command.text === 'string' ? command.text.length : 0,
+    }
+  }
+  if (action === 'press_fallback') {
+    return { ok: true, action: 'press_fallback', key: command.key }
+  }
+  if (action === 'scroll') {
+    return {
+      ok: true,
+      action: 'scroll',
+      scroll: { x: 0, y: 600 },
+      ...(command.ref !== undefined ? { target: { ref: command.ref, label: 'button "Bottom"' } } : {}),
     }
   }
   return { ok: false, error: { code: 'internal-error', message: 'Unsupported fake agent command.' } }

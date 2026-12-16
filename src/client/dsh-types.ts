@@ -104,7 +104,24 @@ export interface WebviewElement extends HTMLElement {
   reload(): void
   executeJavaScript(code: string, userGesture?: boolean): Promise<unknown>
   capturePage(): Promise<{ toDataURL(): string }>
+  sendInputEvent?(event: WebviewInputEvent): Promise<void> | void
+  insertText?(text: string): Promise<void> | void
 }
+
+export interface WebviewMouseInputEvent {
+  type: 'mouseMove' | 'mouseDown' | 'mouseUp'
+  x: number
+  y: number
+  button?: 'left'
+  clickCount?: number
+}
+
+export interface WebviewKeyboardInputEvent {
+  type: 'keyDown' | 'keyUp' | 'char'
+  keyCode: string
+}
+
+export type WebviewInputEvent = WebviewMouseInputEvent | WebviewKeyboardInputEvent
 
 export interface SlotRegistrationOptions {
   name: string

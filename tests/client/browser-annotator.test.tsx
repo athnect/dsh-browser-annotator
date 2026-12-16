@@ -547,4 +547,38 @@ describe('Browser annotation runtime', () => {
       expect(harness.views[0]!.armed).toBeNull()
     })
   })
+
+  it('clicks through native input when the webview supports it and falls back otherwise', async () => {
+    const harness = createBrowserHarness()
+    const tools = connectToolBridge(harness)
+    await startReadyTab(harness)
+    const view = harness.views[0]!
+    view.sendInputEvent = vi.fn(async () => {})
+    view.insertText = vi.fn(async () => {})
+
+    await act(async () => {
+      await tools.router.handleCommand(toolCommand('cmd-click', 'click', { ref: 'e1' }))
+    })
+    expect(tools.replies[0]).toMatchObject({
+      v: 1,
+      id: 'cmd-click',
+      ok: true,
+      result: { via: 'native', target: { ref: 'e1' } },
+    })
+    const events = view.sendInputEvent.mock.calls.map((call) => call[0]) as Array<Record<string, unknown>>
+    expect(events.map((event) => event.type)).toEqual(['mouseMove', 'mouseDown', 'mouseUp'])
+    expect(events[1]).toMatchObject({ x: 60, y: 40, button: 'left', clickCount: 1 })
+
+    view.sendInputEvent = undefined
+    view.insertText = undefined
+    await act(async () => {
+      await tools.router.handleCommand(toolCommand('cmd-click-fallback', 'click', { ref: 'e1' }))
+    })
+    expect(tools.replies[1]).toMatchObject({
+      v: 1,
+      id: 'cmd-click-fallback',
+      ok: true,
+      result: { via: 'dom', target: { ref: 'e1' } },
+    })
+  })
 })
