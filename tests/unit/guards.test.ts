@@ -55,7 +55,7 @@ describe('repository guards', () => {
   it('accepts the real runtime source files', () => {
     for (const file of [
       'src/client/delivery.ts',
-      'src/client/AnnotatorTab.tsx',
+      'src/client/BrowserAnnotatorBody.tsx',
       'src/client/bridge.ts',
       'src/page-agent/index.ts',
     ]) {

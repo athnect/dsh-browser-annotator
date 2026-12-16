@@ -41,7 +41,7 @@ export const COPY = {
   'legacy.close': 'Close',
   'pick.element': 'Pick element',
   'pick.region': 'Pick region',
-  'pick.clear': 'Clear',
+  'pick.clear': 'Stop picking',
   'pick.armedElement': 'Picking element',
   'pick.armedRegion': 'Picking region',
   'pick.off': 'Picking is off',

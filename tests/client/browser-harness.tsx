@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { vi } from 'vitest'
 import { BrowserAnnotatorBody } from '../../src/client/BrowserAnnotatorBody'
 import { COPY } from '../../src/client/copy'
@@ -14,13 +14,16 @@ import type {
   TabInfo,
   Translate,
   UseTabInfo,
+  UseWorkspaces,
   WebviewElement,
+  WorkspaceSnapshot,
 } from '../../src/client/dsh-types'
 import type { DesktopBrowserReservationLike } from '../../src/client/guest-lease'
-import type { PageEvent, PickMode } from '../../src/shared/contract'
+import type { PageEvent, PickMode, RawSelection } from '../../src/shared/contract'
 
 export const INITIAL_URL = 'https://shop.example/checkout'
 export const PAGE_TWO_URL = 'https://shop.example/cart'
+export const FAILING_URL = 'https://shop.example/failing'
 export const PNG_DATA_URL = 'data:image/png;base64,iVBORw0KGgo='
 export const TITLE = 'Shop page'
 
@@ -72,6 +75,7 @@ export interface BrowserHarness {
   abortController: AbortController
   inputActions: InputActions & { insertQuote: ReturnType<typeof vi.fn> }
   sessionPrompt: ReturnType<typeof vi.fn>
+  fileUpload: { uploadImage: ReturnType<typeof vi.fn> }
   openTab: ReturnType<typeof vi.fn>
   close: ReturnType<typeof vi.fn>
   bindCommands: ReturnType<typeof vi.fn>
@@ -91,6 +95,10 @@ export interface BrowserHarnessOptions {
   autoNavigate?: boolean
   title?: string
   sessionId?: string
+  insertQuoteResult?: boolean
+  sessionAvailable?: boolean
+  uploadResult?: ImageUploadResult
+  redirectWorkspace?: boolean
 }
 
 function createTranslate(): Translate {
@@ -298,21 +306,33 @@ export function createBrowserHarness(options: BrowserHarnessOptions = {}): Brows
 
   const sessionPrompt = vi.fn(async () => ({ ok: true }))
   const sessions: SessionsService = {
-    binding: () => ({ session: { prompt: sessionPrompt } }),
+    binding: () => (options.sessionAvailable === false ? undefined : { session: { prompt: sessionPrompt } }),
   }
-  const insertQuote = vi.fn((_text: string, _summary?: QuoteSummary) => true)
+  const insertQuote = vi.fn((_text: string, _summary?: QuoteSummary) => options.insertQuoteResult ?? true)
   const inputActions: InputActions & { insertQuote: ReturnType<typeof vi.fn> } = { insertQuote }
   const uploadImage = vi.fn(
-    async (): Promise<ImageUploadResult> => ({ ok: true, value: { receiptId: 'receipt-1' } }),
+    async (): Promise<ImageUploadResult> =>
+      options.uploadResult ?? { ok: true, value: { receiptId: 'receipt-1' } },
   )
   const fileUpload = { uploadImage }
   const t = createTranslate()
   const useTabInfo: UseTabInfo = () => ({ tab })
+  const useWorkspaces: UseWorkspaces = (selector) => {
+    const snapshot: WorkspaceSnapshot = {
+      phase: 'ready',
+      items:
+        options.redirectWorkspace === true
+          ? []
+          : [{ path: '/mock/workspace', sessionIds: ['session-1', sessionId] }],
+    }
+    return selector(snapshot)
+  }
   const isTabOpen = (session: string, tabId: string) => tabOpen && session === sessionId && tabId === tab.id
 
   const createProps = (): BrowserTabProps => ({
     sessionId,
     useTabInfo,
+    useWorkspaces,
     inputActions,
     t,
     sessions,
@@ -328,6 +348,7 @@ export function createBrowserHarness(options: BrowserHarnessOptions = {}): Brows
     abortController,
     inputActions,
     sessionPrompt,
+    fileUpload,
     openTab,
     close,
     bindCommands,
@@ -378,8 +399,11 @@ export function browserUrl(): string | null {
   return document.querySelector('.dsh-browser-annotator-root')?.getAttribute('data-browser-url') ?? null
 }
 
-export async function startReady(harness: BrowserHarness, expectedUrl?: string): Promise<void> {
-  harness.render()
+export async function startReady(
+  harness: BrowserHarness,
+  expectedUrl?: string,
+): Promise<ReturnType<typeof render>> {
+  const rendered = harness.render()
   await waitFor(() => {
     if (harness.views.length !== 1) throw new Error('waiting for the webview')
   })
@@ -395,6 +419,7 @@ export async function startReady(harness: BrowserHarness, expectedUrl?: string):
     },
     { timeout: 5000 },
   )
+  return rendered
 }
 
 export function cleanupBrowserHarness(): void {
@@ -402,4 +427,44 @@ export function cleanupBrowserHarness(): void {
   vi.restoreAllMocks()
   window.localStorage.clear()
   delete (window as unknown as { dshDesktop?: unknown }).dshDesktop
+}
+
+export function makeSelection(overrides: Partial<RawSelection> = {}): RawSelection {
+  return {
+    scope: 'element',
+    rect: { x: 10, y: 20, width: 100, height: 40 },
+    documentRect: { x: 10, y: 20, width: 100, height: 40 },
+    page: {
+      url: INITIAL_URL,
+      title: 'Checkout',
+      viewport: { width: 1280, height: 800, dpr: 1 },
+    },
+    element: {
+      tag: 'button',
+      locators: [{ kind: 'testid', value: 'place-order', unique: true }],
+      name: 'Place order',
+      text: 'Place order',
+    },
+    label: 'button "Place order"',
+    ...overrides,
+  }
+}
+
+export function makePickEvent(overrides: Partial<RawSelection> = {}): PageEvent {
+  return { v: 1, type: 'pick', selection: makeSelection(overrides) }
+}
+
+export async function selectViaUi(harness: BrowserHarness, event: PageEvent = makePickEvent()): Promise<HTMLElement> {
+  const pickButton = screen.getByRole('button', { name: 'Pick element' })
+  fireEvent.click(pickButton)
+  await waitFor(() => {
+    if (harness.views[0]?.armed !== 'element') throw new Error('waiting for arm')
+  })
+  harness.views[0]!.queue.push(event)
+  let card: HTMLElement | null = null
+  await waitFor(() => {
+    card = screen.getAllByRole('article')[0] ?? null
+    if (card === null) throw new Error('waiting for a selection card')
+  })
+  return card!
 }

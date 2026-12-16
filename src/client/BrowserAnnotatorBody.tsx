@@ -1,7 +1,14 @@
 import * as React from 'react'
 import agentSource from 'virtual:page-agent-source'
-import { AGENT_API_VERSION, AGENT_GLOBAL, LIMITS } from '../shared/contract'
+import {
+  AGENT_API_VERSION,
+  AGENT_GLOBAL,
+  LIMITS,
+  type PickMode,
+  type SelectionMark,
+} from '../shared/contract'
 import { redactSecrets } from '../shared/redact'
+import { parseAgentDrain } from '../shared/validate'
 import { parseBrowserAddress } from './address'
 import { BrowserBar } from './BrowserBar'
 import {
@@ -14,7 +21,25 @@ import {
 import { STYLES } from './styles'
 import { removeTitle, setTitle } from './title-store'
 import { GuestLeaseSession, desktopBridge, storageAccountFor } from './guest-lease'
-import type { BrowserTabProps, WebviewElement } from './dsh-types'
+import { SelectionPanel, type SelectionStatus } from './SelectionPanel'
+import { SelectionToolbar } from './SelectionToolbar'
+import {
+  addToPrompt,
+  blobFromPngDataUrl,
+  sendToSession,
+  type AddPromptResult,
+  type SendFailure,
+} from './delivery'
+import {
+  addSelection,
+  clearBatch,
+  emptyBatch,
+  marksForUrl,
+  removeSelection,
+  setComment as changeComment,
+  type SelectionBatch,
+} from './selection-state'
+import type { BrowserTabProps, Translate, WebviewElement } from './dsh-types'
 
 type GuestState = 'acquiring' | 'ready' | 'failed' | 'unsupported'
 type AgentFailureReason =
@@ -44,9 +69,16 @@ type ExecuteOutcome =
   | { kind: 'error' }
 
 const WORKSPACE_FALLBACK_MS = 4000
+const PICK_POLL_MS = 100
 const AGENT_RETRY_DELAYS_MS = [150, 300]
 const AGENT_EXECUTE_TIMEOUT_MS = 2000
 const AGENT_PROBE = `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];return api&&typeof api.version==='number'?api.version:0})()`
+const AGENT_ARM = (mode: PickMode): string =>
+  `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];return api&&typeof api.arm==='function'?api.arm(${JSON.stringify(mode)}):false})()`
+const AGENT_DISARM = `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];if(api&&typeof api.disarm==='function')api.disarm();return true})()`
+const AGENT_DRAIN = `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];return api&&typeof api.drain==='function'?api.drain():'[]'})()`
+const AGENT_SET_MARKS = (marks: readonly SelectionMark[]): string =>
+  `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];if(api&&typeof api.setMarks==='function')api.setMarks(${JSON.stringify(marks)});return true})()`
 const AGENT_INJECT = `${agentSource}\n;${AGENT_PROBE}`
 
 function delay(milliseconds: number): Promise<void> {
@@ -87,8 +119,34 @@ async function executeWithTimeout(view: WebviewElement, code: string): Promise<E
   }
 }
 
+function createSelectionId(): string {
+  try {
+    const source = globalThis.crypto
+    if (source !== undefined && typeof source.randomUUID === 'function') return source.randomUUID()
+  } catch {
+    // Fall through to a local identifier.
+  }
+  return `selection-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function addFailureText(reason: Exclude<AddPromptResult, { ok: true }>['reason'], t: Translate): string {
+  if (reason === 'empty') return t('send.empty')
+  if (reason === 'context-too-large') return t('send.tooLarge')
+  if (reason === 'insert-unavailable') return t('send.composerUnavailable')
+  return t('send.addRejected')
+}
+
+function sendFailureText(reason: SendFailure, t: Translate): string {
+  if (reason === 'empty') return t('send.empty')
+  if (reason === 'context-too-large') return t('send.tooLarge')
+  if (reason === 'session-unavailable') return t('send.sessionUnavailable')
+  if (reason === 'capture-failed') return t('send.captureFailed')
+  if (reason === 'upload-failed') return t('send.uploadFailed')
+  return t('send.sendFailed')
+}
+
 export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement {
-  const { sessionId, useTabInfo, useWorkspaces, t } = props
+  const { sessionId, useTabInfo, useWorkspaces, inputActions, t, sessions, fileUpload } = props
   const { tab } = useTabInfo()
   const appOrigin = window.location.origin
 
@@ -115,6 +173,12 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
   const [agentFailed, setAgentFailed] = React.useState(false)
   const [agentFailureReason, setAgentFailureReason] = React.useState<AgentFailureReason | null>(null)
   const [retryToken, setRetryToken] = React.useState(0)
+  const [mode, setMode] = React.useState<PickMode | null>(null)
+  const [batch, setBatch] = React.useState<SelectionBatch>(() => emptyBatch())
+  const [screenshotIncluded, setScreenshotIncluded] = React.useState(false)
+  const [status, setStatus] = React.useState<SelectionStatus | null>(null)
+  const [working, setWorking] = React.useState(false)
+  const [panelOpen, setPanelOpen] = React.useState(false)
   const [restoreTarget, setRestoreTarget] = React.useState<BrowserCheckpoint | null>(() =>
     initialRaw === '' ? (readCheckpoint(localCheckpointStorage(), sessionId, tab.id) ?? null) : null,
   )
@@ -130,11 +194,24 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
   const mountedRef = React.useRef(true)
   const isTabOpenRef = React.useRef(props.isTabOpen)
   const navigateRef = React.useRef<(raw: string) => boolean>(() => false)
+  const modeRef = React.useRef<PickMode | null>(mode)
+  const batchRef = React.useRef(batch)
 
   tabActionsRef.current = tab.actions
   tRef.current = t
   currentUrlRef.current = currentUrl
   isTabOpenRef.current = props.isTabOpen
+  modeRef.current = mode
+  batchRef.current = batch
+
+  const applyMode = React.useCallback((nextMode: PickMode | null): void => {
+    modeRef.current = nextMode
+    setMode(nextMode)
+    const view = webviewRef.current
+    if (view !== null && agentReadyRef.current) {
+      void runAgentCommand(view, nextMode === null ? AGENT_DISARM : AGENT_ARM(nextMode))
+    }
+  }, [])
 
   const hasWorkspaces = typeof useWorkspaces === 'function'
   const selectedAccount = hasWorkspaces
@@ -335,6 +412,18 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       }
     }
 
+    const pushMarks = (): void => {
+      if (view === null || cancelled) return
+      const marks = marksForUrl(batchRef.current, currentUrlRef.current)
+      void runAgentCommand(view, AGENT_SET_MARKS(marks))
+    }
+
+    const clearManualMode = (): void => {
+      if (modeRef.current === null) return
+      modeRef.current = null
+      setMode(null)
+    }
+
     const attemptAgent = (): Promise<boolean> => {
       if (attemptInFlight !== null) return attemptInFlight
       const attemptEpoch = epoch
@@ -398,6 +487,8 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       const ok = await attemptAgent()
       if (!ok || cancelled || view === null) return
       if (pendingUrlRef.current !== '') await flushPending()
+      if (modeRef.current !== null) await runAgentCommand(view, AGENT_ARM(modeRef.current))
+      pushMarks()
     }
 
     const retryInjection = (): void => {
@@ -428,6 +519,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
           if (cancelled) return
           const navigation = event as WebviewNavigationEvent
           if (navigation.isMainFrame === false) return
+          clearManualMode()
           resetAgent()
         })
         view.addEventListener('dom-ready', () => {
@@ -450,6 +542,8 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
           const navigation = event as WebviewNavigationEvent
           if (navigation.isMainFrame === false) return
           setLoadError('')
+          setStatus(null)
+          clearManualMode()
           syncNavigation(navigation.url)
           resetAgent()
         })
@@ -457,8 +551,10 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
           if (cancelled) return
           const navigation = event as WebviewNavigationEvent
           if (navigation.isMainFrame === false) return
+          clearManualMode()
           syncNavigation(navigation.url)
           if (!localAgentReady && !localAgentFailed) void injectAndFlush()
+          else if (localAgentReady) pushMarks()
         })
         view.addEventListener('page-title-updated', (event) => {
           if (cancelled || view === null) return
@@ -591,6 +687,207 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     }
   }, [tab.actions, tab.id])
 
+  React.useEffect(() => {
+    if (tab.visible !== false || modeRef.current === null) return
+    applyMode(null)
+  }, [tab.visible, applyMode])
+
+  React.useEffect(() => {
+    if (mode === null || tab.visible === false) return undefined
+    let stopped = false
+    let running = false
+    const timer = window.setInterval(() => {
+      if (stopped || running) return
+      const view = webviewRef.current
+      if (view === null || !agentReadyRef.current) return
+      running = true
+      void view
+        .executeJavaScript(AGENT_DRAIN, false)
+        .then((raw) => {
+          if (stopped) return
+          const parsed = parseAgentDrain(raw)
+          if (parsed.dropped > 0) {
+            setStatus({ text: tRef.current('pick.malformed'), tone: 'error' })
+          }
+          for (const event of parsed.events) {
+            if (event.type === 'pick') {
+              const wasEmpty = batchRef.current.items.length === 0
+              const result = addSelection(batchRef.current, event.selection, {
+                id: createSelectionId(),
+                capturedAt: new Date().toISOString(),
+              })
+              batchRef.current = result.batch
+              setBatch(result.batch)
+              if (!result.added) {
+                setStatus({ text: tRef.current('selections.limit'), tone: 'error' })
+              } else {
+                if (wasEmpty) setPanelOpen(true)
+                if (parsed.dropped === 0) setStatus(null)
+              }
+            } else if (event.type === 'cancel') {
+              modeRef.current = null
+              setMode(null)
+            } else if (event.type === 'error') {
+              setStatus({ text: tRef.current('pick.agentError'), tone: 'error' })
+            }
+          }
+        })
+        .catch(() => {
+          // The page may be navigating; the next poll tries again.
+        })
+        .finally(() => {
+          running = false
+        })
+    }, PICK_POLL_MS)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+    }
+  }, [mode, tab.visible])
+
+  const marksSignature = batch.items
+    .map((item) =>
+      [
+        item.id,
+        item.order,
+        item.scope,
+        item.documentRect.x,
+        item.documentRect.y,
+        item.documentRect.width,
+        item.documentRect.height,
+        item.page.url,
+      ].join(':'),
+    )
+    .join('|')
+  const marks = React.useMemo(
+    () => marksForUrl(batch, currentUrl),
+    // Comments do not change pins; only the mark geometry and page do.
+    [marksSignature, currentUrl],
+  )
+
+  React.useEffect(() => {
+    if (!agentReady || guest !== 'ready') return
+    const view = webviewRef.current
+    if (view === null) return
+    void runAgentCommand(view, AGENT_SET_MARKS(marks))
+  }, [marks, agentReady, guest])
+
+  const canPick =
+    guest === 'ready' && agentReady && currentUrl !== '' && parseBrowserAddress(currentUrl, window.location.origin).ok
+
+  const toggleMode = (nextMode: PickMode): void => {
+    if (mode === nextMode) {
+      applyMode(null)
+      return
+    }
+    if (!canPick) return
+    applyMode(nextMode)
+  }
+
+  const clearPicks = (): void => {
+    applyMode(null)
+  }
+
+  const updateSelectionComment = (id: string, comment: string): void => {
+    setBatch((current) => {
+      const next = changeComment(current, id, comment)
+      batchRef.current = next
+      return next
+    })
+  }
+
+  const removeItem = (id: string): void => {
+    setBatch((current) => {
+      const next = removeSelection(current, id)
+      batchRef.current = next
+      return next
+    })
+    setStatus(null)
+  }
+
+  const clearAll = (): void => {
+    const next = clearBatch(batchRef.current)
+    batchRef.current = next
+    setBatch(next)
+    setScreenshotIncluded(false)
+    setStatus(null)
+  }
+
+  const finishSuccess = (messageKey: 'send.added' | 'send.sent'): void => {
+    const next = clearBatch(batchRef.current)
+    batchRef.current = next
+    setBatch(next)
+    setScreenshotIncluded(false)
+    setStatus({ text: tRef.current(messageKey), tone: 'success' })
+  }
+
+  const handleAddToPrompt = (): void => {
+    if (working) return
+    const result = addToPrompt(batchRef.current.items, inputActions)
+    if (result.ok) {
+      finishSuccess('send.added')
+    } else {
+      setStatus({ text: addFailureText(result.reason, tRef.current), tone: 'error' })
+    }
+  }
+
+  const handleSendNow = async (): Promise<void> => {
+    if (working) return
+    if (batchRef.current.items.length === 0) {
+      setStatus({ text: tRef.current('send.empty'), tone: 'error' })
+      return
+    }
+    setWorking(true)
+    setStatus(null)
+    try {
+      const view = webviewRef.current
+      const pageUrl = currentUrlRef.current
+      if (modeRef.current !== null) {
+        modeRef.current = null
+        setMode(null)
+      }
+      if (view !== null && agentReadyRef.current) {
+        await runAgentCommand(view, AGENT_DISARM)
+        await runAgentCommand(view, AGENT_SET_MARKS(marksForUrl(batchRef.current, currentUrlRef.current)))
+        await delay(70)
+      }
+      const result = await sendToSession({
+        items: batchRef.current.items,
+        currentPageUrl: pageUrl,
+        sessionId,
+        session: sessions.binding(sessionId)?.session,
+        fileUpload,
+        includeScreenshot: screenshotIncluded,
+        captureScreenshot: screenshotIncluded
+          ? async (): Promise<Blob | undefined> => {
+              if (view === null) return undefined
+              try {
+                const image = await view.capturePage()
+                const dataUrl =
+                  image !== null && image !== undefined && typeof image.toDataURL === 'function'
+                    ? image.toDataURL()
+                    : ''
+                if (typeof dataUrl !== 'string' || dataUrl === '') return undefined
+                return blobFromPngDataUrl(dataUrl)
+              } catch {
+                return undefined
+              }
+            }
+          : undefined,
+        signal: tab.signal,
+      })
+      if (result.ok) {
+        finishSuccess('send.sent')
+      } else {
+        setStatus({ text: sendFailureText(result.reason, tRef.current), tone: 'error' })
+      }
+    } catch {
+      setStatus({ text: tRef.current('send.sendFailed'), tone: 'error' })
+    } finally {
+      setWorking(false)
+    }
+  }
+
   const externalUrl =
     currentUrl !== '' && parseBrowserAddress(currentUrl, window.location.origin).ok ? currentUrl : undefined
   const openExternal =
@@ -673,6 +970,25 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
         </div>
       ) : null}
       <div className="dsh-browser-annotator-annotation-row">
+        <SelectionToolbar
+          mode={mode}
+          canPick={canPick}
+          t={t}
+          onToggle={toggleMode}
+          onClear={clearPicks}
+        />
+        <button
+          type="button"
+          className="dsh-browser-annotator-button"
+          aria-expanded={panelOpen}
+          onClick={() => setPanelOpen((value) => !value)}
+        >
+          {batch.items.length === 0
+            ? t('selections.title')
+            : batch.items.length === 1
+              ? t('selections.countOne')
+              : t('selections.countMany', { count: batch.items.length })}
+        </button>
         <span className="dsh-browser-annotator-annotation-row__status" role="status">
           {agentStatusText}
         </span>
@@ -741,6 +1057,22 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
           </div>
         ) : null}
       </div>
+      {panelOpen ? (
+        <SelectionPanel
+          batch={batch}
+          currentUrl={currentUrl}
+          screenshotIncluded={screenshotIncluded}
+          status={status}
+          busy={working}
+          t={t}
+          onComment={updateSelectionComment}
+          onRemove={removeItem}
+          onClear={clearAll}
+          onScreenshotChange={setScreenshotIncluded}
+          onAddToPrompt={inputActions === undefined ? undefined : handleAddToPrompt}
+          onSendNow={handleSendNow}
+        />
+      ) : null}
     </div>
   )
 }

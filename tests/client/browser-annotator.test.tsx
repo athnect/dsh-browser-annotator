@@ -1,14 +1,17 @@
 // @vitest-environment jsdom
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { DesktopBrowserReservationLike } from '../../src/client/guest-lease'
 import {
-  createHarness,
   FAILING_URL,
+  INITIAL_URL,
   PAGE_TWO_URL,
+  cleanupBrowserHarness,
+  createBrowserHarness,
   selectViaUi,
-  startReadyTab,
-} from './harness'
+  startReady,
+  type BrowserHarness,
+} from './browser-harness'
 
 const NEXT_URL = 'https://shop.example/next'
 
@@ -16,25 +19,32 @@ function pickButton(): HTMLButtonElement {
   return screen.getByRole('button', { name: 'Pick element' }) as HTMLButtonElement
 }
 
+async function startReadyTab(harness: BrowserHarness): Promise<ReturnType<BrowserHarness['render']>> {
+  const rendered = await startReady(harness, INITIAL_URL)
+  await waitFor(() => {
+    if (pickButton().disabled) throw new Error('waiting for picking to become available')
+  })
+  return rendered
+}
+
 afterEach(() => {
-  cleanup()
-  delete (window as unknown as { dshDesktop?: unknown }).dshDesktop
-  vi.restoreAllMocks()
+  cleanupBrowserHarness()
 })
 
-describe('AnnotatorTab runtime', () => {
+describe('Browser annotation runtime', () => {
   it('acquires a plugin-scoped guest and configures the webview', async () => {
-    const harness = createHarness()
+    const harness = createBrowserHarness()
     await startReadyTab(harness)
     expect(harness.bridge.acquire).toHaveBeenCalledWith('dsh-browser-annotator:cwd:/mock/workspace')
     const view = harness.views[0]!
     expect(view.getAttribute('name')).toBe('lease-1')
     expect(view.getAttribute('partition')).toBe('persist:annotator-test-1')
     expect(view.hasAttribute('allowpopups')).toBe(true)
+    expect(view.getAttribute('data-sidebar-browser-frame')).toBe('webview')
   })
 
   it('keeps the batch when the composer rejects the quote', async () => {
-    const harness = createHarness({ insertQuoteResult: false })
+    const harness = createBrowserHarness({ insertQuoteResult: false })
     await startReadyTab(harness)
     const card = await selectViaUi(harness)
     const comment = within(card).getByLabelText('Comment')
@@ -56,7 +66,7 @@ describe('AnnotatorTab runtime', () => {
   })
 
   it('sends the batch and clears it only after the prompt succeeds', async () => {
-    const harness = createHarness()
+    const harness = createBrowserHarness()
     await startReadyTab(harness)
     await selectViaUi(harness)
     fireEvent.click(screen.getByRole('button', { name: 'Send now' }))
@@ -81,7 +91,7 @@ describe('AnnotatorTab runtime', () => {
   })
 
   it('keeps the batch when screenshot capture fails', async () => {
-    const harness = createHarness()
+    const harness = createBrowserHarness()
     await startReadyTab(harness)
     await selectViaUi(harness)
     harness.views[0]!.captureFails = true
@@ -97,7 +107,7 @@ describe('AnnotatorTab runtime', () => {
   })
 
   it('uploads the current-page screenshot and sends it with the prompt', async () => {
-    const harness = createHarness()
+    const harness = createBrowserHarness()
     await startReadyTab(harness)
     await selectViaUi(harness)
     fireEvent.click(screen.getByLabelText('Include screenshot'))
@@ -119,7 +129,7 @@ describe('AnnotatorTab runtime', () => {
   })
 
   it('does not resend marks when a comment changes', async () => {
-    const harness = createHarness()
+    const harness = createBrowserHarness()
     await startReadyTab(harness)
     const card = await selectViaUi(harness)
     await waitFor(() => {
@@ -137,15 +147,50 @@ describe('AnnotatorTab runtime', () => {
     expect(harness.views[0]!.setMarksCalls).toBe(before)
   })
 
-  it('disarms picking when the tab becomes hidden', async () => {
-    const harness = createHarness()
+  it('starts with a closed panel, opens on the first selection, and toggles by count', async () => {
+    const harness = createBrowserHarness()
+    await startReadyTab(harness)
+    expect(screen.queryByRole('region', { name: 'Selections' })).toBeNull()
+    const toggle = screen.getByRole('button', { name: 'Selections' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+
+    await selectViaUi(harness)
+    expect(screen.getByRole('region', { name: 'Selections' })).toBeTruthy()
+    const countToggle = screen.getByRole('button', { name: '1 selection' })
+    expect(countToggle.getAttribute('aria-expanded')).toBe('true')
+
+    fireEvent.click(countToggle)
+    expect(screen.queryByRole('region', { name: 'Selections' })).toBeNull()
+    expect(screen.getByRole('button', { name: '1 selection' }).getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(screen.getByRole('button', { name: '1 selection' }))
+    expect(screen.getByRole('region', { name: 'Selections' })).toBeTruthy()
+  })
+
+  it('stops picking from the annotation row', async () => {
+    const harness = createBrowserHarness()
     await startReadyTab(harness)
     fireEvent.click(pickButton())
     await waitFor(() => {
       expect(harness.views[0]!.armed).toBe('element')
     })
-    harness.tab.visible = false
-    harness.rerender()
+    expect(pickButton().getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Stop picking' }))
+    await waitFor(() => {
+      expect(harness.views[0]!.armed).toBeNull()
+    })
+    expect(pickButton().getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('disarms picking when the tab becomes hidden', async () => {
+    const harness = createBrowserHarness()
+    await startReadyTab(harness)
+    fireEvent.click(pickButton())
+    await waitFor(() => {
+      expect(harness.views[0]!.armed).toBe('element')
+    })
+    act(() => {
+      harness.setVisible(false)
+    })
     await waitFor(() => {
       expect(harness.views[0]!.armed).toBeNull()
     })
@@ -154,21 +199,23 @@ describe('AnnotatorTab runtime', () => {
   })
 
   it('keeps the guest and batch when hidden and shown again', async () => {
-    const harness = createHarness()
+    const harness = createBrowserHarness()
     await startReadyTab(harness)
     await selectViaUi(harness)
     const view = harness.views[0]!
 
-    harness.tab.visible = false
-    harness.rerender()
+    act(() => {
+      harness.setVisible(false)
+    })
     await waitFor(() => {
       if (view.armed !== null) throw new Error('waiting for disarm')
     })
     expect(view.isConnected).toBe(true)
     expect(screen.getAllByRole('article')).toHaveLength(1)
 
-    harness.tab.visible = true
-    harness.rerender()
+    act(() => {
+      harness.setVisible(true)
+    })
     await waitFor(() => {
       if (pickButton().disabled) throw new Error('waiting for the restored tab')
     })
@@ -176,8 +223,8 @@ describe('AnnotatorTab runtime', () => {
     expect(screen.getAllByRole('article')).toHaveLength(1)
   })
 
-  it('opens a new Annotator tab for an approved popup request', async () => {
-    const harness = createHarness()
+  it('opens a new Browser tab for an approved popup request', async () => {
+    const harness = createBrowserHarness()
     await startReadyTab(harness)
     act(() => {
       harness.bridge.openUrl('https://shop.example/popup')
@@ -185,14 +232,14 @@ describe('AnnotatorTab runtime', () => {
     await waitFor(() => {
       expect(harness.openTab).toHaveBeenCalledTimes(1)
     })
-    expect(harness.openTab).toHaveBeenCalledWith('browser-annotator', {
+    expect(harness.openTab).toHaveBeenCalledWith('browser', {
       params: { url: 'https://shop.example/popup' },
       revealIfOpened: false,
     })
   })
 
   it('releases the lease exactly once when the tab closes', async () => {
-    const harness = createHarness()
+    const harness = createBrowserHarness()
     const rendered = await startReadyTab(harness)
     expect(harness.bridge.release).not.toHaveBeenCalled()
     rendered.unmount()
@@ -203,7 +250,7 @@ describe('AnnotatorTab runtime', () => {
   })
 
   it('releases a pending acquisition when the tab signal aborts', async () => {
-    const harness = createHarness()
+    const harness = createBrowserHarness()
     let resolveAcquire: ((reservation: DesktopBrowserReservationLike) => void) | null = null
     const pending = new Promise<DesktopBrowserReservationLike>((resolve) => {
       resolveAcquire = resolve
@@ -231,7 +278,7 @@ describe('AnnotatorTab runtime', () => {
   })
 
   it('shows a retry notice when injection fails and recovers on retry', async () => {
-    const harness = createHarness()
+    const harness = createBrowserHarness()
     await startReadyTab(harness)
     const view = harness.views[0]!
     view.failInjection = true
@@ -239,7 +286,9 @@ describe('AnnotatorTab runtime', () => {
       view.emitPageNavigation(FAILING_URL)
     })
     const alert = await waitFor(() => screen.getByRole('alert'), { timeout: 4000 })
-    expect(within(alert).getByText('The page is not ready for selection yet.')).toBeTruthy()
+    expect(
+      within(alert).getByText('The annotator did not finish starting on this page. Try Retry.'),
+    ).toBeTruthy()
     expect(pickButton().disabled).toBe(true)
 
     view.failInjection = false
@@ -253,7 +302,7 @@ describe('AnnotatorTab runtime', () => {
   })
 
   it('allows Go to navigate after injection failed', async () => {
-    const harness = createHarness()
+    const harness = createBrowserHarness()
     await startReadyTab(harness)
     const view = harness.views[0]!
     view.failInjection = true
@@ -270,7 +319,7 @@ describe('AnnotatorTab runtime', () => {
   })
 
   it('ignores a stale probe that resolves after navigation', async () => {
-    const harness = createHarness()
+    const harness = createBrowserHarness()
     await startReadyTab(harness)
     const view = harness.views[0]!
     view.deferProbes = 1
@@ -304,7 +353,7 @@ describe('AnnotatorTab runtime', () => {
   })
 
   it('labels selections from another page', async () => {
-    const harness = createHarness()
+    const harness = createBrowserHarness()
     await startReadyTab(harness)
     await selectViaUi(harness)
     expect(screen.queryByText('Other page')).toBeNull()

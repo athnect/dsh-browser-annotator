@@ -85,8 +85,6 @@ export interface BrowserTabProps {
   isTabOpen?: (sessionId: string, tabId: string) => boolean
 }
 
-export type AnnotatorTabProps = BrowserTabProps
-
 export interface WebviewElement extends HTMLElement {
   loadURL(url: string): Promise<void>
   getURL(): string
