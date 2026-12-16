@@ -104,6 +104,7 @@ function renderItem(item: PendingSelection, config: RenderConfig): string {
   lines.push(
     `Viewport: ${formatNumber(item.page.viewport.width)}x${formatNumber(item.page.viewport.height)} (device pixel ratio ${formatNumber(item.page.viewport.dpr)})`,
   )
+  lines.push(`Captured at: ${oneLine(item.capturedAt)}`)
   lines.push(`Rect: ${formatRect(item.rect)}`)
 
   const label = pageText(item.label, config)

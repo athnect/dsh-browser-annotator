@@ -96,6 +96,7 @@ describe('formatSelectionContext', () => {
     expect(text).toContain('Page: Example Store - Checkout')
     expect(text).toContain('URL: https://shop.example/checkout?user=redacted&token=redacted')
     expect(text).toContain('Viewport: 1440x900 (device pixel ratio 2)')
+    expect(text).toContain('Captured at: 2026-12-16T00:00:00.000Z')
     expect(text).toContain('Rect: x=120, y=340, width=280, height=48')
     expect(text).toContain('Label: button "Place order"')
     expect(text).toContain('testid: place-order (unique)')
