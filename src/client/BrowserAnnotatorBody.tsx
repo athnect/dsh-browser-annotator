@@ -295,6 +295,8 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
   const recordingStartedAtRef = React.useRef(0)
   const recordingTimerRef = React.useRef<number | undefined>(undefined)
   const recorderRef = React.useRef<ScreenRecordingSession | null>(null)
+  const drainEventsRef = React.useRef<(raw: unknown) => void>(() => undefined)
+  const drainChainRef = React.useRef<Promise<void>>(Promise.resolve())
   const keepFeedbackOpenRef = React.useRef(false)
   const batchRef = React.useRef(batch)
   const guestRef = React.useRef<GuestState>(guest)
@@ -1306,74 +1308,9 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       const view = webviewRef.current
       if (view === null || !agentReadyRef.current) return
       running = true
-      void view
-        .executeJavaScript(AGENT_DRAIN, false)
-        .then((raw) => {
-          if (stopped) return
-          const parsed = parseAgentDrain(raw)
-          if (parsed.dropped > 0) {
-            setStatus({ text: tRef.current('pick.malformed'), tone: 'error' })
-          }
-          for (const event of parsed.events) {
-            if (event.type === 'visual') {
-              applyVisualCount(event.count)
-            } else if (event.type === 'pick') {
-              const activeInteractive = interactiveRef.current
-              if (activeInteractive !== null) {
-                const added = addBatchSelection(event.selection, activeInteractive.comment)
-                if (added.ok) {
-                  finishInteractive({
-                    ok: true,
-                    selection: added.selection,
-                    pendingCount: added.pendingCount,
-                  })
-                } else {
-                  finishInteractive({ ok: false, error: added.error })
-                }
-                continue
-              }
-              const result = addSelection(batchRef.current, event.selection, {
-                id: createSelectionId(),
-                capturedAt: new Date().toISOString(),
-              })
-              batchRef.current = result.batch
-              setBatch(result.batch)
-              if (!result.added) {
-                setStatus({ text: tRef.current('selections.limit'), tone: 'error' })
-              } else {
-                if (parsed.dropped === 0) setStatus(null)
-              }
-            } else if (event.type === 'cancel') {
-              if (interactiveRef.current !== null) {
-                finishInteractive({
-                  ok: false,
-                  error: { code: 'cancelled', message: 'The selection was cancelled.' },
-                })
-              } else {
-                pageToolRef.current = null
-                setPageTool(null)
-                feedbackOpenRef.current = false
-                setFeedbackOpen(false)
-                setStatus(null)
-              }
-            } else if (event.type === 'error') {
-              if (interactiveRef.current !== null) {
-                finishInteractive({
-                  ok: false,
-                  error: { code: 'agent-unavailable', message: 'The page could not complete the selection.' },
-                })
-              } else {
-                setStatus({ text: event.message || tRef.current('pick.agentError'), tone: 'error' })
-              }
-            }
-          }
-        })
-        .catch(() => {
-          // The page may be navigating; the next poll tries again.
-        })
-        .finally(() => {
-          running = false
-        })
+      void drainAgentQueue(view, () => !stopped).finally(() => {
+        running = false
+      })
     }, PICK_POLL_MS)
     return () => {
       stopped = true
@@ -1408,6 +1345,87 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     void runAgentCommand(view, AGENT_SET_MARKS(marks))
   }, [marks, agentReady, guest])
 
+  const processAgentDrain = (raw: unknown): void => {
+    const parsed = parseAgentDrain(raw)
+    if (parsed.dropped > 0) {
+      setStatus({ text: tRef.current('pick.malformed'), tone: 'error' })
+    }
+    for (const event of parsed.events) {
+      if (event.type === 'visual') {
+        applyVisualCount(event.count)
+      } else if (event.type === 'pick') {
+        const activeInteractive = interactiveRef.current
+        if (activeInteractive !== null) {
+          const added = addBatchSelection(event.selection, activeInteractive.comment)
+          if (added.ok) {
+            finishInteractive({
+              ok: true,
+              selection: added.selection,
+              pendingCount: added.pendingCount,
+            })
+          } else {
+            finishInteractive({ ok: false, error: added.error })
+          }
+          continue
+        }
+        const result = addSelection(batchRef.current, event.selection, {
+          id: createSelectionId(),
+          capturedAt: new Date().toISOString(),
+        })
+        batchRef.current = result.batch
+        setBatch(result.batch)
+        if (!result.added) {
+          setStatus({ text: tRef.current('selections.limit'), tone: 'error' })
+        } else {
+          if (parsed.dropped === 0) setStatus(null)
+        }
+      } else if (event.type === 'cancel') {
+        if (interactiveRef.current !== null) {
+          finishInteractive({
+            ok: false,
+            error: { code: 'cancelled', message: 'The selection was cancelled.' },
+          })
+        } else {
+          pageToolRef.current = null
+          setPageTool(null)
+          feedbackOpenRef.current = false
+          setFeedbackOpen(false)
+          setStatus(null)
+        }
+      } else if (event.type === 'error') {
+        if (interactiveRef.current !== null) {
+          finishInteractive({
+            ok: false,
+            error: { code: 'agent-unavailable', message: 'The page could not complete the selection.' },
+          })
+        } else {
+          setStatus({ text: event.message || tRef.current('pick.agentError'), tone: 'error' })
+        }
+      }
+    }
+  }
+  drainEventsRef.current = processAgentDrain
+
+  const drainAgentQueue = React.useCallback(
+    (view: WebviewElement, shouldProcess?: () => boolean): Promise<void> => {
+      const next = drainChainRef.current
+        .then(async () => {
+          let raw: unknown
+          try {
+            raw = await view.executeJavaScript(AGENT_DRAIN, false)
+          } catch {
+            return
+          }
+          if (shouldProcess !== undefined && !shouldProcess()) return
+          drainEventsRef.current(raw)
+        })
+        .catch(() => undefined)
+      drainChainRef.current = next
+      return next
+    },
+    [],
+  )
+
   const canAnnotate =
     guest === 'ready' &&
     agentReady &&
@@ -1431,8 +1449,13 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     feedbackToolRef.current = tool
     setFeedbackTool(tool)
     setStatus(null)
-    if (tool === 'interact') applyPageTool(null)
-    else applyPageTool(tool === 'pointer' ? 'element' : tool)
+    if (tool === 'interact') {
+      const view = webviewRef.current
+      if (view !== null && agentReadyRef.current) void drainAgentQueue(view)
+      applyPageTool(null)
+    } else {
+      applyPageTool(tool === 'pointer' ? 'element' : tool)
+    }
   }
 
   const handlePromptChange = (value: string): void => {
@@ -1457,6 +1480,12 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     mediaBusyRef.current = true
     setMediaBusy(true)
     try {
+      if (agentReadyRef.current) {
+        await drainAgentQueue(view)
+        if (currentUrlRef.current !== pageUrl || !feedbackOpenRef.current) return
+        await runAgentCommand(view, AGENT_SET_MARKS(marksForUrl(batchRef.current, currentUrlRef.current)))
+        await delay(70)
+      }
       const blob = await captureViewportScreenshot(view)
       if (currentUrlRef.current !== pageUrl || !feedbackOpenRef.current) return
       if (blob === null) {
@@ -1601,9 +1630,14 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
         }
       }
       const view = webviewRef.current
-      const pageUrl = currentUrlRef.current
-      const pageTitleNow = pageTitleRef.current
+      let pageUrl = currentUrlRef.current
+      let pageTitleNow = pageTitleRef.current
       const instruction = feedbackPromptRef.current.trim()
+      if (view !== null && agentReadyRef.current) {
+        await drainAgentQueue(view)
+        pageUrl = currentUrlRef.current
+        pageTitleNow = pageTitleRef.current
+      }
       const items = batchRef.current.items
       let marks = visualCountRef.current
       if (view !== null && agentReadyRef.current) marks = await readVisualCount(view)

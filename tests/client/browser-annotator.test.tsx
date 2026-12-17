@@ -301,6 +301,31 @@ describe('Browser annotation runtime', () => {
     expect(harness.views[0]!.armed).toBe('element')
   })
 
+  it('drains a just-clicked selection before sending when Send is pressed immediately', async () => {
+    const harness = createBrowserHarness()
+    await startReadyTab(harness)
+    const view = harness.views[0]!
+    await openFeedback(harness)
+    view.queue.push(makePickEvent({ label: 'img "Sailing"' }))
+    fireEvent.change(promptInput(), { target: { value: 'Testing it' } })
+    fireEvent.click(sendButton())
+    await waitFor(() => {
+      expect(harness.sessionPrompt).toHaveBeenCalledTimes(1)
+    })
+    const [content] = harness.sessionPrompt.mock.calls[0] as [
+      Array<{ type: string; receiptId?: string; text?: string }>,
+    ]
+    expect(content).toHaveLength(2)
+    expect(content[0]).toEqual({ type: 'file', receiptId: 'receipt-1' })
+    const text = content[1]?.text ?? ''
+    expect(text).toContain('User instruction:\nTesting it')
+    expect(text).toContain('1. Element selection')
+    expect(text).toContain('Label: img "Sailing"')
+    await waitFor(() => {
+      expect(rootAttribute('data-selection-count')).toBe('0')
+    })
+  })
+
   it('sends drawn annotations with the instruction and screenshot, then clears them', async () => {
     const harness = createBrowserHarness()
     await startReadyTab(harness)
@@ -453,6 +478,36 @@ describe('Browser annotation runtime', () => {
     await waitFor(() => {
       expect(toolButton(CLEAR_ANNOTATIONS).disabled).toBe(true)
     })
+  })
+
+  it('drains a just-clicked selection before capturing an explicit screenshot', async () => {
+    const harness = createBrowserHarness()
+    await startReadyTab(harness)
+    const view = harness.views[0]!
+    await openFeedback(harness)
+    view.queue.push(makePickEvent({ label: 'img "Sailing"' }))
+    const capture = toolButton(CAPTURE_SCREENSHOT)
+    fireEvent.click(capture)
+    await waitFor(() => {
+      screen.getByText('Screenshot attached. Send when ready.')
+    })
+    expect(rootAttribute('data-selection-count')).toBe('1')
+    expect(rootAttribute('data-screenshot-ready')).toBe('true')
+    expect(view.capturePage).toHaveBeenCalledTimes(1)
+
+    fireEvent.change(promptInput(), { target: { value: 'Testing it' } })
+    fireEvent.click(sendButton())
+    await waitFor(() => {
+      expect(harness.sessionPrompt).toHaveBeenCalledTimes(1)
+    })
+    expect(view.capturePage).toHaveBeenCalledTimes(2)
+    const [content] = harness.sessionPrompt.mock.calls[0] as [
+      Array<{ type: string; receiptId?: string; text?: string }>,
+    ]
+    const text = content[1]?.text ?? ''
+    expect(text).toContain('User instruction:\nTesting it')
+    expect(text).toContain('1. Element selection')
+    expect(text).toContain('Label: img "Sailing"')
   })
 
   it('clears visual and pointer annotations with the trash control', async () => {
