@@ -3,6 +3,10 @@
   "version": "0.3.0",
   "description": "Annotate web pages inside DeepSeek Harness's built-in Browser and expose browser and annotation tools to agents.",
   "license": "MIT",
+  "funding": {
+    "type": "github",
+    "url": "https://github.com/sponsors/athnect"
+  },
   "type": "module",
   "repository": {
     "type": "git",
