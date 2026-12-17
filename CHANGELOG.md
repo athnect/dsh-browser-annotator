@@ -19,7 +19,7 @@ All notable changes to Browser Annotator are recorded here. The project follows 
 - **Recording across navigation:** while a recording is active, full and in-page navigation keep the overlay, recording timer, prompt, and clip alive. Full navigation clears page-scoped visual marks and a staged screenshot, keeps the structured batch, captures the new page once it renders, and re-arms the selected annotation tool after the new page agent injects (Interact stays disarmed). Without an active recording, navigation retains the previous close/clear behavior.
 - Screenshot and recording metadata are added to the feedback context (`Screenshot:` / `Recording: … (0:04, video/webm, 1.6 MB).`). Upload failures keep the staged media for retry; a recording upload failure reports `recording-upload-failed`.
 - Unit, component, and Playwright coverage for the overlay controls, prompt save/send, visual marks and caps, text editing/cancel, pointer drag regions, explicit screenshot flows, recording start/stop/send/cancel/retry, Interact/annotation switching during recording, recording across navigation, feedback formatting/delivery, and legacy tool flows.
-- **Optional sponsorship:** the README asks for optional donations through GitHub Sponsors, and `.github/FUNDING.yml` enables the repository's Sponsor button. `package.json` declares the same funding URL.
+- **Optional sponsorship:** the README's "Donate Us, If we made your day!" section asks for optional donations through GitHub Sponsors, and `.github/FUNDING.yml` enables the repository's Sponsor button. `package.json` declares the same funding URL.
 
 ### Changed
 

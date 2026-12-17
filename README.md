@@ -201,9 +201,9 @@ The v0.2 design is in [docs/superpowers/specs/2026-12-16-internal-browser-annota
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development rules and the DCO requirement, and [SECURITY.md](SECURITY.md) for report handling. Do not include page content, cookies, credentials, or tokens in a report.
 
-## Support this project
+## Donate Us, If we made your day!
 
-Browser Annotator is a community plugin maintained voluntarily. If it saves you time, please consider [sponsoring its development through GitHub Sponsors](https://github.com/sponsors/athnect). Donations are optional and help fund maintenance, testing, and new browser feedback features.
+Browser Annotator is a community plugin maintained voluntarily. If it made your day, please consider [donating through GitHub Sponsors](https://github.com/sponsors/athnect). Donations are optional and help fund maintenance, testing, and new browser feedback features.
 
 You can also support the project by reporting bugs, sharing it with other DSH users, or contributing code. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
