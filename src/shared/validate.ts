@@ -219,6 +219,19 @@ function parsePageEvent(value: unknown): PageEvent | null {
     return { v: 1, type: 'error', message: value.message }
   }
 
+  if (value.type === 'visual') {
+    if (!hasShape(value, { required: ['v', 'type', 'count'] })) return null
+    if (
+      typeof value.count !== 'number' ||
+      !Number.isInteger(value.count) ||
+      value.count < 0 ||
+      value.count > LIMITS.maxVisualMarks
+    ) {
+      return null
+    }
+    return { v: 1, type: 'visual', count: value.count }
+  }
+
   if (value.type === 'pick') {
     if (!hasShape(value, { required: ['v', 'type', 'selection'] })) return null
     const parsed = parseRawSelection(value.selection)

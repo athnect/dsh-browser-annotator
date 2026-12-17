@@ -213,6 +213,51 @@
   .tool-note { width: 100%; text-align: right; color: #6f7b8d; font-size: 10px; margin-top: 2px; }
   .dsh-token-note { color: #7f8a9b; }
   .hidden-legend { display: none; }
+
+  /* v0.3 floating feedback overlay preview */
+  .annotator-bar, .selections, .overlay > .pick-pill, .pin, .hover-label { display: none !important; }
+  .order-card.region-selected { outline: none; background: #ffffff; }
+  .page-btn.primary.element-selected { outline: none; box-shadow: 0 1px 2px rgba(15, 23, 42, .15); }
+  .ba-visual { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .ba-visual svg { display: block; width: 100%; height: 100%; }
+  .ba-toggle {
+    flex: none; width: 32px; height: 32px; display: grid; place-items: center;
+    border-radius: 999px; background: #2563eb; color: #ffffff;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .22), inset 0 1px 0 rgba(255, 255, 255, .2);
+  }
+  .ba-toggle svg { width: 17px; height: 17px; }
+  .ba-prompt {
+    position: absolute; top: 12px; left: 12px; width: min(480px, calc(100% - 24px)); min-height: 46px;
+    display: flex; align-items: center; gap: 10px; padding: 9px 10px 9px 16px;
+    border-radius: 12px; background: #111827; color: #f8fafc; border: 1px solid rgba(255, 255, 255, .1);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .28), 0 2px 6px rgba(0, 0, 0, .18);
+    font-family: var(--sans);
+  }
+  .ba-prompt-text { flex: 1; min-width: 0; font-size: 12px; line-height: 1.4; font-weight: 500; letter-spacing: .005em; }
+  .ba-prompt-text.placeholder { color: #9ca7b8; }
+  .ba-prompt-check { width: 28px; height: 28px; flex: none; display: grid; place-items: center; color: #f8fafc; opacity: .92; }
+  .ba-prompt-check svg { width: 18px; height: 18px; }
+  .ba-toolbar {
+    position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 2px; padding: 5px 6px; border-radius: 15px;
+    background: #111827; color: #e2e8f0; border: 1px solid rgba(255, 255, 255, .1);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, .34), 0 2px 8px rgba(0, 0, 0, .2);
+    font-family: var(--sans); white-space: nowrap;
+  }
+  .ba-tool { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 9px; color: #cbd5e1; }
+  .ba-tool svg { width: 17px; height: 17px; }
+  .ba-tool.active { background: #2563eb; color: #ffffff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16); }
+  .ba-divider { width: 1px; height: 20px; margin: 0 4px; background: rgba(255, 255, 255, .12); }
+  .ba-send {
+    height: 34px; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 9px;
+    background: #1f2937; color: #f8fafc; font-size: 12px; font-weight: 650; letter-spacing: .005em;
+  }
+  .ba-close { color: #94a3b8; }
+  .ba-drawn-label {
+    position: absolute; left: 57%; top: 342px; padding: 5px 10px; border-radius: 8px;
+    background: #111827; color: #f8fafc; border: 1.5px solid #60a5fa; font-size: 11px; font-weight: 650;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, .28); white-space: nowrap;
+  }
 </style>
 </head>
 <body>
@@ -221,7 +266,7 @@
       <div>
         <div class="eyebrow"><span class="dot"></span>Design preview</div>
         <h1>Browser Annotator</h1>
-        <p class="subtitle">Annotation controls live inside DSH's built-in Browser tab, with eight Claude-Code-style browser tools for the agent and one shared pending batch.</p>
+        <p class="subtitle">A floating feedback overlay inside DSH's built-in Browser: point, draw, and tell the agent what to change. Eight browser tools share the same pending selection batch.</p>
       </div>
       <div class="privacy">
         <svg viewBox="0 0 16 16" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8 13 3.7v4.2c0 3.1-2.1 5.2-5 6.3-2.9-1.1-5-3.2-5-6.3V3.7L8 1.8Z"/><path d="m5.8 8 1.5 1.5 3-3"/></svg>
@@ -231,7 +276,7 @@
 
     <div class="layout">
       <section class="frame-block">
-        <div class="frame-label"><span>Dark theme - Browser tab with selections</span><span class="state">Built-in Browser body</span></div>
+        <div class="frame-label"><span>Dark theme - feedback overlay with drawn marks</span><span class="state">Built-in Browser body</span></div>
         <div class="frame dark">
           <div class="browser-bar">
             <span class="icon-btn" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m10 3.5-4.5 4.5L10 12.5"/></svg></span>
@@ -239,6 +284,7 @@
             <span class="icon-btn" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13 2.8v2.7h-2.7"/></svg></span>
             <div class="url-field"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.2" y="7" width="9.6" height="6.2" rx="1.7"/><path d="M5.4 7V5.4a2.6 2.6 0 0 1 5.2 0V7"/></svg><span>https://shop.example/checkout</span></div>
             <span class="go-btn" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h9.5"/><path d="m9 4.5 3.5 3.5L9 11.5"/></svg></span>
+            <span class="ba-toggle"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="M4.4 3.1 15.8 8.7l-4.8 1.4-1.6 4.9z" fill="currentColor" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg></span>
           </div>
           <div class="annotator-bar">
             <div class="mode-group">
@@ -273,7 +319,18 @@
             <div class="overlay">
               <div class="pick-pill"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 5V4a1 1 0 0 1 1-1h1"/><path d="M11 3h1a1 1 0 0 1 1 1v1"/><path d="M3 11v1a1 1 0 0 0 1 1h1"/><path d="m10 9 3 1-1.5.7-.7 1.5L10 9Z"/></svg>Picking element <span class="esc">- Esc to stop</span></div>
             </div>
-          </div>
+<div class="overlay">
+            <svg class="ba-visual" viewBox="0 0 682 827" preserveAspectRatio="none" aria-hidden="true">
+              <rect x="20" y="116" width="642" height="214" rx="14" fill="rgba(37, 99, 235, .07)" stroke="#2563eb" stroke-width="3"/>
+              <path d="M566 264 C580 286, 618 286, 630 250" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
+              <path d="M566 264 C580 286, 618 286, 630 250" fill="none" stroke="#2563eb" stroke-width="3.5" stroke-linecap="round"/>
+              <path d="M630 250 l-2 15 M630 250 l-13 -6" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
+              <path d="M630 250 l-2 15 M630 250 l-13 -6" fill="none" stroke="#2563eb" stroke-width="3.5" stroke-linecap="round"/>
+            </svg>
+            <span class="ba-drawn-label">Widen this card</span>
+            <div class="ba-prompt"><span class="ba-prompt-text">Make the primary action stand out, and give the order summary a little more breathing room.</span><span class="ba-prompt-check"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="m4.4 10.4 3.5 3.5 7.7-8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
+            <div class="ba-toolbar"><span class="ba-tool active"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="M4.4 3.1 15.8 8.7l-4.8 1.4-1.6 4.9z" fill="currentColor" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg></span><span class="ba-tool"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="m13.6 3.7 2.7 2.7-8.8 8.8-3.5.9.9-3.5z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m12.3 5 2.7 2.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span><span class="ba-tool"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><rect x="3.8" y="4.3" width="12.4" height="11.4" rx="2" stroke="currentColor" stroke-width="1.6"/></svg></span><span class="ba-tool"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="M4.5 5.2h11M10 5.2v9.8M7.6 15h4.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span><span class="ba-tool"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="5.8" stroke="currentColor" stroke-width="1.5"/><path d="M8.1 7.3 13.3 9.8l-2.5.7-.7 2.5z" fill="currentColor" stroke="currentColor" stroke-width="0.9" stroke-linejoin="round"/></svg></span><span class="ba-divider"></span><span class="ba-tool"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="M3.3 7.1h2.5l1.2-1.8h6l1.2 1.8h2.5v8.2H3.3z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="10" cy="11.2" r="2.5" stroke="currentColor" stroke-width="1.5"/></svg></span><span class="ba-tool"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><rect x="3.2" y="6" width="9.6" height="8" rx="1.8" stroke="currentColor" stroke-width="1.5"/><path d="m12.8 9.2 4-2.2v6l-4-2.2z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></span><span class="ba-divider"></span><span class="ba-tool"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="M4.8 6.2h10.4M8 6.2V4.4h4v1.8M6.4 6.2l.6 9.2h6l.6-9.2M8.4 8.7v4.2M11.6 8.7v4.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="ba-send">Send</span><span class="ba-tool ba-close"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="m5.2 5.2 9.6 9.6M14.8 5.2l-9.6 9.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span></div>
+          </div>          </div>
 
           <div class="selections">
             <div class="selections-head">
@@ -316,7 +373,7 @@
       </section>
 
       <section class="frame-block">
-        <div class="frame-label"><span>Light theme - empty state</span><span class="state">Built-in Browser body</span></div>
+        <div class="frame-label"><span>Light theme - feedback overlay ready</span><span class="state">Built-in Browser body</span></div>
         <div class="frame light">
           <div class="browser-bar">
             <span class="icon-btn" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m10 3.5-4.5 4.5L10 12.5"/></svg></span>
@@ -324,6 +381,7 @@
             <span class="icon-btn" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13 2.8v2.7h-2.7"/></svg></span>
             <div class="url-field"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.2" y="7" width="9.6" height="6.2" rx="1.7"/><path d="M5.4 7V5.4a2.6 2.6 0 0 1 5.2 0V7"/></svg><span>https://shop.example/checkout</span></div>
             <span class="go-btn" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h9.5"/><path d="m9 4.5 3.5 3.5L9 11.5"/></svg></span>
+            <span class="ba-toggle"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="M4.4 3.1 15.8 8.7l-4.8 1.4-1.6 4.9z" fill="currentColor" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg></span>
           </div>
           <div class="annotator-bar">
             <div class="mode-group">
@@ -352,7 +410,11 @@
                 </div>
               </div>
             </div>
-          </div>
+<div class="overlay">
+
+            <div class="ba-prompt"><span class="ba-prompt-text placeholder">Tell the agent what to change</span><span class="ba-prompt-check"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="m4.4 10.4 3.5 3.5 7.7-8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
+            <div class="ba-toolbar"><span class="ba-tool active"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="M4.4 3.1 15.8 8.7l-4.8 1.4-1.6 4.9z" fill="currentColor" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg></span><span class="ba-tool"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="m13.6 3.7 2.7 2.7-8.8 8.8-3.5.9.9-3.5z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m12.3 5 2.7 2.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span><span class="ba-tool"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><rect x="3.8" y="4.3" width="12.4" height="11.4" rx="2" stroke="currentColor" stroke-width="1.6"/></svg></span><span class="ba-tool"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="M4.5 5.2h11M10 5.2v9.8M7.6 15h4.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span><span class="ba-tool"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="5.8" stroke="currentColor" stroke-width="1.5"/><path d="M8.1 7.3 13.3 9.8l-2.5.7-.7 2.5z" fill="currentColor" stroke="currentColor" stroke-width="0.9" stroke-linejoin="round"/></svg></span><span class="ba-divider"></span><span class="ba-tool"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="M3.3 7.1h2.5l1.2-1.8h6l1.2 1.8h2.5v8.2H3.3z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="10" cy="11.2" r="2.5" stroke="currentColor" stroke-width="1.5"/></svg></span><span class="ba-tool"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><rect x="3.2" y="6" width="9.6" height="8" rx="1.8" stroke="currentColor" stroke-width="1.5"/><path d="m12.8 9.2 4-2.2v6l-4-2.2z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></span><span class="ba-divider"></span><span class="ba-tool"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="M4.8 6.2h10.4M8 6.2V4.4h4v1.8M6.4 6.2l.6 9.2h6l.6-9.2M8.4 8.7v4.2M11.6 8.7v4.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="ba-send">Send</span><span class="ba-tool ba-close"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="m5.2 5.2 9.6 9.6M14.8 5.2l-9.6 9.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span></div>
+          </div>          </div>
           <div class="selections">
             <div class="selections-head">
               <span class="selections-title">Selections</span><span class="count-pill">0</span>
@@ -375,7 +437,7 @@
       <div class="tools-copy">
         <div class="mini-label">Agent tools</div>
         <h2>One Browser, eight tools, the same pending batch.</h2>
-        <p>Tool calls bring the Browser tab into view, share the selection batch, and return structured results. They never send a message or add a composer quote.</p>
+        <p>Tool calls bring the Browser tab into view, share the selection batch, and return structured results. They never send messages, capture screenshots or recordings, or clear drawn marks.</p>
       </div>
       <div class="tool-chips">
         <span class="tool-chip">browser_navigate</span><span class="tool-chip">browser_snapshot</span><span class="tool-chip">browser_annotate</span><span class="tool-chip">browser_annotations</span><span class="tool-chip">browser_click</span><span class="tool-chip">browser_type</span><span class="tool-chip">browser_press_key</span><span class="tool-chip">browser_scroll</span>
@@ -384,33 +446,33 @@
     </section>
 
     <section class="composer-block">
-      <div class="frame-label"><span>Composer after Add to prompt</span><span class="state">DSH conversation surface</span></div>
+      <div class="frame-label"><span>Feedback after Send</span><span class="state">DSH conversation surface</span></div>
       <div class="composer-card">
         <div class="composer-copy">
-          <div class="mini-label">Add to prompt</div>
-          <h2>One compact quote,<br>full context on send.</h2>
-          <p>The composer shows a short summary. The complete structured block travels with the user's message, alongside the instruction they type.</p>
+          <div class="mini-label">Send</div>
+          <h2>One message,<br>annotated screenshot and context.</h2>
+          <p>Send attaches the viewport screenshot with your drawn marks and pointer selections, plus the instruction you typed. Prompt-only feedback stays text-only.</p>
         </div>
         <div class="composer-preview">
           <div class="quote-row">
             <div class="quote-chip">
               <svg class="quote-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 4.5h9"/><path d="M3.5 8h7"/><path d="M3.5 11.5h5"/></svg>
-              <span class="quote-label">Page selection</span>
+              <span class="quote-label">Feedback</span>
               <span class="quote-title">Example Store - Checkout</span>
-              <span class="quote-detail">2 items</span>
+              <span class="quote-detail">2 marks + 1 selection</span>
               <span class="quote-x">x</span>
             </div>
           </div>
           <div class="composer-input">
-            <span class="composer-placeholder">Ask for a change, ask a question, or add more detail...</span>
+            <span class="composer-placeholder">Make the primary action stand out.</span>
             <span class="composer-send"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9.5"/><path d="m9 4.5 3.5 3.5L9 11.5"/></svg></span>
           </div>
-          <div class="composer-foot"><span>Exact context stays with the message</span><span>User instruction stays separate</span></div>
+          <div class="composer-foot"><span>Instruction + annotated screenshot</span><span>Structured selections separate</span></div>
         </div>
       </div>
     </section>
 
-    <p class="footnote">Design concept. The implementation uses DSH theme tokens, system fonts, and original icons. Dark and light themes follow the host. Annotation controls replace the built-in Browser body and title while keeping its guide, shortcut, and tab kind. The optional screenshot is off by default and is attached only when the user chooses Send now.</p>
+    <p class="footnote">Design concept. The implementation uses DSH theme tokens, system fonts, and original icons. Dark and light themes follow the host. The floating feedback overlay replaces the v0.2 annotation row and selection panel inside the built-in Browser body. The arrow toggle sits beside Go in the URL bar row and the prompt text box wraps and grows with the instruction. Camera and video controls attach a screenshot or a short WebM recording to the same feedback message; prompt-only feedback skips attachments. Starting a recording selects Interact mode so real page clicks, typing, and navigation flow through, while choosing any annotation tool re-arms drawing without stopping the clip.</p>
   </div>
 </body>
 </html>

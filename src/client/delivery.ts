@@ -1,5 +1,9 @@
-import type { PendingSelection } from '../shared/contract'
-import { formatSelectionContext } from '../shared/format'
+import { LIMITS, type PendingSelection } from '../shared/contract'
+import {
+  formatFeedbackContext,
+  formatSelectionContext,
+  type FeedbackRecordingInfo,
+} from '../shared/format'
 import { redactSecrets } from '../shared/redact'
 import { redactUrlForContext } from '../shared/url'
 import { COPY } from './copy'
@@ -22,6 +26,7 @@ export type SendFailure =
   | 'session-unavailable'
   | 'capture-failed'
   | 'upload-failed'
+  | 'recording-upload-failed'
   | 'send-failed'
 
 export type SendResult = { ok: true } | { ok: false; reason: SendFailure }
@@ -29,11 +34,21 @@ export type SendResult = { ok: true } | { ok: false; reason: SendFailure }
 export interface SendToSessionOptions {
   items: readonly PendingSelection[]
   currentPageUrl: string
+  pageTitle?: string
+  instruction?: string
+  visualAnnotationCount?: number
   sessionId: string
   session?: SessionFace
   fileUpload?: FileUploadService
   includeScreenshot: boolean
+  explicitScreenshot?: boolean
   captureScreenshot?: () => Promise<Blob | null | undefined>
+  recording?: {
+    blob: Blob
+    name?: string
+    durationMs: number
+    mimeType: string
+  }
   signal?: AbortSignal
 }
 
@@ -101,14 +116,78 @@ export function blobFromPngDataUrl(dataUrl: string): Blob {
 }
 
 export async function sendToSession(options: SendToSessionOptions): Promise<SendResult> {
-  const { items, currentPageUrl, sessionId, session, fileUpload, includeScreenshot, captureScreenshot, signal } = options
-  if (items.length === 0) return { ok: false, reason: 'empty' }
-  const formatted = formatSelectionContext(items, { screenshotIncluded: includeScreenshot, currentPageUrl })
-  if (!formatted.ok) return { ok: false, reason: 'context-too-large' }
+  const {
+    items,
+    currentPageUrl,
+    pageTitle,
+    instruction: rawInstruction,
+    visualAnnotationCount: rawVisualCount,
+    sessionId,
+    session,
+    fileUpload,
+    includeScreenshot,
+    explicitScreenshot,
+    captureScreenshot,
+    recording,
+    signal,
+  } = options
+  const instruction = (rawInstruction ?? '').trim()
+  const visualAnnotationCount = rawVisualCount ?? 0
+  const screenshotRequested = explicitScreenshot === true
+  const recordingSummary: FeedbackRecordingInfo | undefined =
+    recording === undefined
+      ? undefined
+      : {
+          durationMs: recording.durationMs,
+          bytes: recording.blob.size,
+          mimeType: recording.mimeType,
+        }
+  if (
+    !Number.isInteger(visualAnnotationCount) ||
+    visualAnnotationCount < 0 ||
+    visualAnnotationCount > LIMITS.maxVisualMarks
+  ) {
+    return { ok: false, reason: 'context-too-large' }
+  }
+  if (instruction.length > LIMITS.maxFeedbackPromptLength) return { ok: false, reason: 'context-too-large' }
+  if (
+    items.length === 0 &&
+    visualAnnotationCount === 0 &&
+    instruction === '' &&
+    !screenshotRequested &&
+    recording === undefined
+  ) {
+    return { ok: false, reason: 'empty' }
+  }
+  const feedback =
+    instruction !== '' || visualAnnotationCount > 0 || screenshotRequested || recording !== undefined
+  let text: string
+  if (items.length === 0 && visualAnnotationCount === 0 && !screenshotRequested && recording === undefined) {
+    text = instruction
+  } else {
+    const formatted = feedback
+      ? formatFeedbackContext({
+          items,
+          instruction,
+          visualAnnotationCount,
+          currentPageUrl,
+          pageTitle: pageTitle ?? '',
+          screenshotIncluded: includeScreenshot,
+          ...(recordingSummary === undefined ? {} : { recording: recordingSummary }),
+        })
+      : formatSelectionContext(items, { screenshotIncluded: includeScreenshot, currentPageUrl })
+    if (!formatted.ok) return { ok: false, reason: 'context-too-large' }
+    text = formatted.text
+  }
   if (session === undefined) return { ok: false, reason: 'session-unavailable' }
+  if ((visualAnnotationCount > 0 || screenshotRequested) && !includeScreenshot) {
+    return { ok: false, reason: 'capture-failed' }
+  }
 
-  let filePart: PromptContentPart | undefined
-  if (includeScreenshot) {
+  const content: PromptContentPart[] = []
+  const attachScreenshot =
+    includeScreenshot && (items.length > 0 || visualAnnotationCount > 0 || screenshotRequested)
+  if (attachScreenshot) {
     if (captureScreenshot === undefined) return { ok: false, reason: 'capture-failed' }
     let blob: Blob | null | undefined
     try {
@@ -131,11 +210,39 @@ export async function sendToSession(options: SendToSessionOptions): Promise<Send
     if (!uploaded.ok || typeof uploaded.value?.receiptId !== 'string' || uploaded.value.receiptId === '') {
       return { ok: false, reason: 'upload-failed' }
     }
-    filePart = { type: 'file', receiptId: uploaded.value.receiptId }
+    content.push({ type: 'file', receiptId: uploaded.value.receiptId })
   }
 
-  const textPart: PromptContentPart = { type: 'text', text: formatted.text }
-  const content: PromptContentPart[] = filePart === undefined ? [textPart] : [filePart, textPart]
+  if (recording !== undefined) {
+    if (
+      fileUpload === undefined ||
+      typeof fileUpload.upload !== 'function' ||
+      typeof recording.mimeType !== 'string' ||
+      recording.mimeType === '' ||
+      !Number.isFinite(recording.durationMs) ||
+      recording.durationMs < 0 ||
+      recording.blob.size === 0
+    ) {
+      return { ok: false, reason: 'recording-upload-failed' }
+    }
+    const name = recording.name ?? 'browser-recording.webm'
+    let uploaded: Awaited<ReturnType<NonNullable<FileUploadService['upload']>>>
+    try {
+      uploaded =
+        signal === undefined
+          ? await fileUpload.upload(sessionId, recording.blob, name)
+          : await fileUpload.upload(sessionId, recording.blob, name, signal)
+    } catch {
+      return { ok: false, reason: 'recording-upload-failed' }
+    }
+    if (!uploaded.ok || typeof uploaded.value?.receiptId !== 'string' || uploaded.value.receiptId === '') {
+      return { ok: false, reason: 'recording-upload-failed' }
+    }
+    content.push({ type: 'file', receiptId: uploaded.value.receiptId })
+  }
+
+  const textPart: PromptContentPart = { type: 'text', text }
+  content.push(textPart)
 
   let result: { ok: boolean }
   try {

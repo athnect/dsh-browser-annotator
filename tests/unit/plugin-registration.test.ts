@@ -146,9 +146,10 @@ describe('client plugin registration', () => {
     expect(fake.calls.slotInjections).toEqual([
       'sidebar.right.pane.tab',
       'sidebar.right.pane.tab.title',
+      'shell.overlay',
       'sidebar.right.pane.tab',
     ])
-    expect(fake.calls.slots).toHaveLength(3)
+    expect(fake.calls.slots).toHaveLength(4)
     const body = fake.calls.slots.find(
       (entry) => entry.options.name === 'sidebar.right.pane.tab' && entry.options.key === '@deepseek-ai/dsh-client-ui-sidebar-browser',
     )!
@@ -187,6 +188,13 @@ describe('client plugin registration', () => {
     })
     expect(typeof legacy.component).toBe('function')
     expect(legacy.options.inject().t('legacy.title')).toBe('Annotator (legacy)')
+
+    const preview = fake.calls.slots.find((entry) => entry.options.name === 'shell.overlay')!
+    expect(preview.options).toMatchObject({
+      name: 'shell.overlay',
+      id: 'browser-recording-preview',
+    })
+    expect(typeof preview.component).toBe('function')
   })
 
   it('continues registering the Browser takeover if the legacy tab type already exists', () => {
@@ -206,7 +214,7 @@ describe('client plugin registration', () => {
     }
     const plugin = loadClient(sandbox)
     expect(() => plugin.apply(fake.ctx)).not.toThrow()
-    expect(fake.calls.slots).toHaveLength(3)
+    expect(fake.calls.slots).toHaveLength(4)
     expect(fake.calls.slotInjections).toContain('sidebar.right.pane.tab.title')
   })
 

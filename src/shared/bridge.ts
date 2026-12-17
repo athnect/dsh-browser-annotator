@@ -12,7 +12,34 @@ import {
 export const BRIDGE_ROUTES = {
   events: '/dsh-browser-annotator/bridge/events',
   reply: '/dsh-browser-annotator/bridge/reply',
+  recording: '/dsh-browser-annotator/recording',
 } as const
+
+export const RECORDING_FILE_NAME_PATTERN = /^browser-recording(?:-[a-z0-9_-]{1,64})?\.webm$/
+export const MAX_RECORDING_PREVIEW_BYTES = 64 * 1024 * 1024
+
+/** Durable reference to a recording attachment uploaded by this plugin. */
+export interface RecordingAttachmentRef {
+  attachmentId: string
+  name: string
+  bytes: number
+}
+
+/** Validate the narrow recording attachment reference used by the preview route. */
+export function isRecordingAttachmentRef(value: unknown): value is RecordingAttachmentRef {
+  if (typeof value !== 'object' || value === null) return false
+  const record = value as Record<string, unknown>
+  return (
+    typeof record.attachmentId === 'string' &&
+    /^sha256:[0-9a-f]{64}$/.test(record.attachmentId) &&
+    typeof record.name === 'string' &&
+    RECORDING_FILE_NAME_PATTERN.test(record.name) &&
+    typeof record.bytes === 'number' &&
+    Number.isSafeInteger(record.bytes) &&
+    record.bytes > 0 &&
+    record.bytes <= MAX_RECORDING_PREVIEW_BYTES
+  )
+}
 
 export interface BridgeCommand {
   v: 1

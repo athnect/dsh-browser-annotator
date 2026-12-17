@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type Page } from '@playwright/test'
-import type { AgentApi, PageEvent, PickMode, SelectionMark } from '../../src/shared/contract'
+import { LIMITS, type AgentApi, type AgentTool, type PageEvent, type SelectionMark } from '../../src/shared/contract'
 import { parseAgentDrain } from '../../src/shared/validate'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
@@ -36,7 +36,7 @@ async function drain(page: Page): Promise<PageEvent[]> {
   return parsed.events
 }
 
-async function arm(page: Page, mode: PickMode): Promise<boolean> {
+async function arm(page: Page, mode: AgentTool): Promise<boolean> {
   return page.evaluate(
     (requested) => (window as unknown as WindowWithAgent).__DSH_BROWSER_ANNOTATOR__.arm(requested),
     mode,
@@ -104,6 +104,19 @@ test('picks an element, suppresses its click, stays armed, and cancels with Esca
   await page.keyboard.press('Escape')
   expect(await drain(page)).toEqual([{ v: 1, type: 'cancel' }])
   expect(await isArmed(page)).toBe(false)
+})
+
+test('lets native page clicks through after annotation is disarmed', async ({ page }) => {
+  await openFixture(page, 'picking.html')
+  await injectAgent(page)
+  expect(await arm(page, 'element')).toBe(true)
+  await page.evaluate(() => (window as unknown as WindowWithAgent).__DSH_BROWSER_ANNOTATOR__.disarm())
+  expect(await isArmed(page)).toBe(false)
+
+  const box = await page.locator('#order-button').boundingBox()
+  expect(box).not.toBeNull()
+  await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2)
+  expect(await page.evaluate(() => (window as unknown as WindowWithAgent).__orderClicks)).toBe(1)
 })
 
 test('discards stale queued picks when a new pick session arms', async ({ page }) => {
@@ -180,7 +193,7 @@ test('does not throw on malformed API input', async ({ page }) => {
     const api = (window as unknown as WindowWithAgent).__DSH_BROWSER_ANNOTATOR__
     const result = { threw: false, armedAfterInvalid: true, drainType: '', markCount: '' }
     try {
-      const invalidMode = api.arm('bogus' as PickMode)
+      const invalidMode = api.arm('bogus' as AgentTool)
       result.armedAfterInvalid = invalidMode
       ;(api as unknown as { setMarks(value: unknown): void }).setMarks(null)
       ;(api as unknown as { setMarks(value: unknown): void }).setMarks([
@@ -242,4 +255,118 @@ test('Escape cancels an in-progress region drag before disarming', async ({ page
   await page.keyboard.press('Escape')
   expect(await drain(page)).toEqual([{ v: 1, type: 'cancel' }])
   expect(await isArmed(page)).toBe(false)
+})
+
+test('pointer mode selects elements on click and regions on drag', async ({ page }) => {
+  await openFixture(page, 'picking.html')
+  await injectAgent(page)
+  const box = await page.locator('#region-target').boundingBox()
+  expect(box).not.toBeNull()
+  expect(await arm(page, 'element')).toBe(true)
+
+  const startX = box!.x + 20
+  const startY = box!.y + 20
+  await page.mouse.move(startX, startY)
+  await page.mouse.down()
+  await page.mouse.move(startX + 180, startY + 100, { steps: 5 })
+  await page.mouse.up()
+  const dragEvents = await drain(page)
+  expect(dragEvents).toHaveLength(1)
+  expect(dragEvents[0]).toMatchObject({ v: 1, type: 'pick', selection: { scope: 'region' } })
+
+  const button = await page.locator('#order-button').boundingBox()
+  expect(button).not.toBeNull()
+  await page.mouse.click(button!.x + button!.width / 2, button!.y + button!.height / 2)
+  const clickEvents = await drain(page)
+  expect(clickEvents).toHaveLength(1)
+  expect(clickEvents[0]).toMatchObject({ v: 1, type: 'pick', selection: { scope: 'element' } })
+  expect(await page.evaluate(() => (window as unknown as WindowWithAgent).__orderClicks)).toBe(0)
+})
+
+test('draws pen strokes and rectangles, counts them, and clears visual marks', async ({ page }) => {
+  await openFixture(page, 'picking.html')
+  await injectAgent(page)
+  expect(await arm(page, 'pen')).toBe(true)
+  await page.mouse.move(60, 220)
+  await page.mouse.down()
+  await page.mouse.move(140, 260, { steps: 6 })
+  await page.mouse.move(220, 230, { steps: 6 })
+  await page.mouse.up()
+  expect(await drain(page)).toEqual([{ v: 1, type: 'visual', count: 1 }])
+  expect(
+    await page.evaluate(
+      () => document.querySelector('[data-dsh-browser-annotator]')?.getAttribute('data-visual-count'),
+    ),
+  ).toBe('1')
+
+  expect(await arm(page, 'rect')).toBe(true)
+  await page.mouse.move(300, 240)
+  await page.mouse.down()
+  await page.mouse.move(430, 330, { steps: 5 })
+  await page.mouse.up()
+  expect(await drain(page)).toEqual([{ v: 1, type: 'visual', count: 2 }])
+  expect(
+    await page.evaluate(
+      () => (window as unknown as WindowWithAgent).__DSH_BROWSER_ANNOTATOR__.visualCount(),
+    ),
+  ).toBe(2)
+
+  await page.evaluate(() => {
+    ;(window as unknown as WindowWithAgent).__DSH_BROWSER_ANNOTATOR__.clearVisual()
+  })
+  expect(await drain(page)).toEqual([{ v: 1, type: 'visual', count: 0 }])
+  expect(
+    await page.evaluate(
+      () => document.querySelector('[data-dsh-browser-annotator]')?.getAttribute('data-visual-count'),
+    ),
+  ).toBe('0')
+  expect(await isArmed(page)).toBe(true)
+})
+
+test('places text labels with the text tool and cancels an empty editor', async ({ page }) => {
+  await openFixture(page, 'picking.html')
+  await injectAgent(page)
+  expect(await arm(page, 'text')).toBe(true)
+  await page.mouse.click(120, 220)
+  await page.waitForTimeout(80)
+  await page.keyboard.type('Make it blue')
+  await page.keyboard.press('Enter')
+  expect(await drain(page)).toEqual([{ v: 1, type: 'visual', count: 1 }])
+  expect(
+    await page.evaluate(
+      () => (window as unknown as WindowWithAgent).__DSH_BROWSER_ANNOTATOR__.visualCount(),
+    ),
+  ).toBe(1)
+
+  await page.mouse.click(160, 300)
+  await page.waitForTimeout(80)
+  await page.keyboard.type('Discard me')
+  await page.keyboard.press('Escape')
+  expect(await drain(page)).toEqual([])
+  expect(await isArmed(page)).toBe(true)
+  await page.keyboard.press('Escape')
+  expect(await drain(page)).toEqual([{ v: 1, type: 'cancel' }])
+  expect(await isArmed(page)).toBe(false)
+})
+
+test('caps visual annotations at the shared limit', async ({ page }) => {
+  await openFixture(page, 'picking.html')
+  await injectAgent(page)
+  expect(await arm(page, 'rect')).toBe(true)
+  for (let index = 0; index < LIMITS.maxVisualMarks + 1; index += 1) {
+    const x = 80 + (index % 6) * 20
+    const y = 220 + Math.floor(index / 6) * 14
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + 12, y + 8, { steps: 2 })
+    await page.mouse.up()
+  }
+  const events = await drain(page)
+  expect(events.filter((event) => event.type === 'visual')).toHaveLength(LIMITS.maxVisualMarks)
+  expect(events[events.length - 1]).toEqual({ v: 1, type: 'error', message: 'Annotation limit reached.' })
+  expect(
+    await page.evaluate(
+      () => (window as unknown as WindowWithAgent).__DSH_BROWSER_ANNOTATOR__.visualCount(),
+    ),
+  ).toBe(LIMITS.maxVisualMarks)
 })

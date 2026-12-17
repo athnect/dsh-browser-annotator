@@ -45,6 +45,7 @@ const REQUIRED_FILES = [
   'docs/superpowers/specs/2026-12-16-dsh-browser-annotator-design.md',
   'docs/superpowers/specs/2026-12-16-internal-browser-annotator-design.md',
   'docs/superpowers/plans/2026-12-16-internal-browser-annotator.md',
+  'docs/superpowers/specs/2026-12-17-floating-feedback-overlay-design.md',
 ]
 
 function listRepositoryFiles() {

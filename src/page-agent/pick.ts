@@ -4,12 +4,15 @@ import {
   LIMITS,
   PROTOCOL_VERSION,
   type AgentApi,
+  type AgentTool,
   type PageEvent,
   type PageInfo,
   type PickMode,
   type RawSelection,
   type Rect,
   type SelectionMark,
+  type VisualMark,
+  type VisualPoint,
 } from '../shared/contract'
 import { Overlay } from './overlay'
 import { describeElement, describeRegion, labelForElement } from './snapshot'
@@ -25,6 +28,20 @@ interface Point {
 interface DragState {
   start: Point
   current: Point
+}
+
+interface VisualDragState {
+  kind: 'pen' | 'rect'
+  start: VisualPoint
+  current: VisualPoint
+  points: VisualPoint[]
+}
+
+interface TextEditingState {
+  input: HTMLInputElement
+  x: number
+  y: number
+  closed: boolean
 }
 
 interface InternalAgentApi extends AgentApi {
@@ -64,6 +81,23 @@ function toDocumentRect(rect: Rect): Rect {
     width: rect.width,
     height: rect.height,
   }
+}
+
+function toDocumentPoint(point: Point): VisualPoint {
+  return {
+    x: point.x + finiteOr(window.scrollX, 0),
+    y: point.y + finiteOr(window.scrollY, 0),
+  }
+}
+
+function clampTextPosition(point: VisualPoint): VisualPoint {
+  const maxX = Math.max(0, finiteOr(window.scrollX, 0) + window.innerWidth - 260)
+  const maxY = Math.max(0, finiteOr(window.scrollY, 0) + window.innerHeight - 48)
+  return { x: Math.min(Math.max(0, point.x), maxX), y: Math.min(Math.max(0, point.y), maxY) }
+}
+
+function isVisualTool(tool: AgentTool): tool is 'pen' | 'rect' | 'text' {
+  return tool === 'pen' || tool === 'rect' || tool === 'text'
 }
 
 function pageInfo(): PageInfo {
@@ -153,8 +187,13 @@ export function installAgent(): InternalAgentApi {
   const queue: PageEvent[] = []
   const disposers: Array<() => void> = []
   let armed = false
-  let mode: PickMode | null = null
+  let mode: AgentTool | null = null
   let drag: DragState | null = null
+  let dragMoved = false
+  let visualDrag: VisualDragState | null = null
+  let activeVisual: VisualMark | null = null
+  const visualMarks: VisualMark[] = []
+  let textEditing: TextEditingState | null = null
   let lastPointer: Point | null = null
   let hoverFrame = 0
   let shieldFrame = 0
@@ -180,6 +219,59 @@ export function installAgent(): InternalAgentApi {
     }
   }
 
+  function documentPoint(event: PointerEvent): VisualPoint {
+    return toDocumentPoint(pointerPoint(event))
+  }
+
+  function visualLimitReached(): boolean {
+    return visualMarks.length >= LIMITS.maxVisualMarks
+  }
+
+  function emitVisualCap(): void {
+    emit({ v: PROTOCOL_VERSION, type: 'error', message: 'Annotation limit reached.' })
+  }
+
+  function emitVisualCount(): void {
+    emit({ v: PROTOCOL_VERSION, type: 'visual', count: visualMarks.length })
+  }
+
+  function renderVisuals(): void {
+    overlay.setVisualMarks(activeVisual === null ? visualMarks : [...visualMarks, activeVisual])
+  }
+
+  function finishTextEditing(state: TextEditingState, commit: boolean): void {
+    if (state.closed) return
+    state.closed = true
+    if (textEditing === state) textEditing = null
+    const value = state.input.value.replace(/\s+/g, ' ').trim().slice(0, LIMITS.maxVisualTextLength)
+    overlay.closeTextInput()
+    if (armed) overlay.setShieldsInteractive(true)
+    if (!commit || value === '') return
+    if (visualLimitReached()) {
+      emitVisualCap()
+      return
+    }
+    const position = clampTextPosition({ x: state.x, y: state.y })
+    visualMarks.push({ kind: 'text', x: position.x, y: position.y, text: value })
+    emitVisualCount()
+    renderVisuals()
+  }
+
+  function openTextEditor(event: PointerEvent): void {
+    if (visualLimitReached()) {
+      emitVisualCap()
+      return
+    }
+    const point = documentPoint(event)
+    const input = overlay.openTextInput(event.clientX, event.clientY, LIMITS.maxVisualTextLength)
+    const state: TextEditingState = { input, x: point.x, y: point.y, closed: false }
+    textEditing = state
+    overlay.setShieldsInteractive(false)
+    input.addEventListener('blur', () => {
+      if (textEditing === state) finishTextEditing(state, true)
+    })
+  }
+
   function resetHoverCache(): void {
     hoveredElement = null
     hoveredLabel = ''
@@ -201,10 +293,7 @@ export function installAgent(): InternalAgentApi {
 
   function refreshHover(): void {
     if (!armed) return
-    if (mode !== 'element' || lastPointer === null) {
-      overlay.hideHover()
-      return
-    }
+    if (mode !== 'element' || lastPointer === null || dragMoved) return
     const element = hitTest(lastPointer.x, lastPointer.y, overlay)
     if (element === null) {
       overlay.hideHover()
@@ -279,14 +368,19 @@ export function installAgent(): InternalAgentApi {
   }
 
   function pauseForCapture(): void {
+    if (textEditing !== null) finishTextEditing(textEditing, false)
+    visualDrag = null
+    activeVisual = null
     armed = false
     mode = null
     drag = null
+    dragMoved = false
     lastPointer = null
     cancelHoverFrame()
     resetHoverCache()
     stopShieldTracking()
     overlay.setMode(null)
+    renderVisuals()
   }
 
   function stop(emitCancel: boolean): void {
@@ -295,16 +389,29 @@ export function installAgent(): InternalAgentApi {
     if (emitCancel) emit({ v: PROTOCOL_VERSION, type: 'cancel' })
   }
 
-  function arm(nextMode: PickMode): boolean {
-    if (nextMode !== 'element' && nextMode !== 'region') return false
+  function arm(nextMode: AgentTool): boolean {
+    if (
+      nextMode !== 'element' &&
+      nextMode !== 'region' &&
+      nextMode !== 'pen' &&
+      nextMode !== 'rect' &&
+      nextMode !== 'text'
+    ) {
+      return false
+    }
+    if (textEditing !== null) finishTextEditing(textEditing, false)
     if (!armed) queue.length = 0
     armed = true
     mode = nextMode
     drag = null
+    dragMoved = false
+    visualDrag = null
+    activeVisual = null
     lastPointer = null
     resetHoverCache()
     overlay.setMode(nextMode)
     startShieldTracking()
+    renderVisuals()
     return true
   }
 
@@ -340,21 +447,68 @@ export function installAgent(): InternalAgentApi {
 
   const onPointerDown = (event: PointerEvent): void => {
     if (!armed) return
+    if (textEditing !== null) {
+      if (event.target === overlay.host) return
+      finishTextEditing(textEditing, true)
+      suppress(event)
+      return
+    }
     suppress(event)
     if (event.button !== 0) return
+    if (mode === 'pen' || mode === 'rect') {
+      if (visualLimitReached()) {
+        emitVisualCap()
+        return
+      }
+      const point = documentPoint(event)
+      visualDrag = { kind: mode, start: point, current: point, points: [point] }
+      activeVisual =
+        mode === 'pen'
+          ? { kind: 'stroke', points: [point] }
+          : { kind: 'rect', rect: { x: point.x, y: point.y, width: 0, height: 0 } }
+      renderVisuals()
+      return
+    }
+    if (mode === 'text') {
+      openTextEditor(event)
+      return
+    }
     if (mode === 'region') {
       const point = pointerPoint(event)
       drag = { start: point, current: point }
       updateRegionPreview()
     } else {
-      lastPointer = { x: event.clientX, y: event.clientY }
+      const point = pointerPoint(event)
+      drag = { start: point, current: point }
+      dragMoved = false
+      lastPointer = point
       refreshHover()
     }
   }
 
   const onPointerMove = (event: PointerEvent): void => {
     if (!armed) return
+    if (textEditing !== null) return
     suppress(event)
+    if (visualDrag !== null) {
+      const point = documentPoint(event)
+      visualDrag.current = point
+      if (visualDrag.kind === 'pen') {
+        const last = visualDrag.points[visualDrag.points.length - 1]!
+        if (
+          visualDrag.points.length < LIMITS.maxStrokePoints &&
+          Math.hypot(point.x - last.x, point.y - last.y) >= 2
+        ) {
+          visualDrag.points.push(point)
+        }
+        activeVisual = { kind: 'stroke', points: visualDrag.points.slice() }
+      } else {
+        activeVisual = { kind: 'rect', rect: rectFromPoints(visualDrag.start, point) }
+      }
+      renderVisuals()
+      return
+    }
+    if (mode === 'pen' || mode === 'rect' || mode === 'text') return
     if (mode === 'region') {
       if (drag === null) return
       drag.current = pointerPoint(event)
@@ -362,15 +516,53 @@ export function installAgent(): InternalAgentApi {
       scheduleShieldSync()
       return
     }
-    lastPointer = { x: event.clientX, y: event.clientY }
+    const point = pointerPoint(event)
+    if (drag !== null) {
+      drag.current = point
+      if (!dragMoved && Math.hypot(point.x - drag.start.x, point.y - drag.start.y) >= 6) dragMoved = true
+      if (dragMoved) {
+        const rect = rectFromPoints(drag.start, point)
+        overlay.showHover(rect, `Region ${Math.round(rect.width)}x${Math.round(rect.height)}`, true)
+        scheduleShieldSync()
+        return
+      }
+    }
+    lastPointer = point
     scheduleHover()
     scheduleShieldSync()
   }
 
   const onPointerUp = (event: PointerEvent): void => {
     if (!armed) return
+    if (textEditing !== null) return
     suppress(event)
     if (event.button !== 0 && event.pointerType !== 'touch') return
+    if (visualDrag !== null) {
+      const finished = visualDrag
+      visualDrag = null
+      activeVisual = null
+      if (finished.kind === 'pen') {
+        const point = documentPoint(event)
+        const last = finished.points[finished.points.length - 1]!
+        if (
+          finished.points.length < LIMITS.maxStrokePoints &&
+          Math.hypot(point.x - last.x, point.y - last.y) >= 1
+        ) {
+          finished.points.push(point)
+        }
+        visualMarks.push({ kind: 'stroke', points: finished.points })
+        emitVisualCount()
+      } else {
+        const rect = rectFromPoints(finished.start, documentPoint(event))
+        if (rect.width >= 4 && rect.height >= 4) {
+          visualMarks.push({ kind: 'rect', rect })
+          emitVisualCount()
+        }
+      }
+      renderVisuals()
+      return
+    }
+    if (mode === 'pen' || mode === 'rect' || mode === 'text') return
 
     if (mode === 'region') {
       const finished = drag
@@ -383,7 +575,20 @@ export function installAgent(): InternalAgentApi {
       return
     }
 
-    lastPointer = { x: event.clientX, y: event.clientY }
+    const point = pointerPoint(event)
+    if (drag !== null && dragMoved) {
+      const finished = drag
+      drag = null
+      dragMoved = false
+      overlay.hideHover()
+      const rect = rectFromPoints(finished.start, point)
+      if (rect.width >= 4 && rect.height >= 4) emitRegionPick(rect)
+      scheduleHover()
+      return
+    }
+    drag = null
+    dragMoved = false
+    lastPointer = point
     const element = hitTest(event.clientX, event.clientY, overlay)
     if (element !== null) emitElementPick(element)
     scheduleHover()
@@ -391,19 +596,47 @@ export function installAgent(): InternalAgentApi {
 
   const onPointerCancel = (): void => {
     if (!armed) return
+    if (visualDrag !== null) {
+      visualDrag = null
+      activeVisual = null
+      renderVisuals()
+      return
+    }
     drag = null
+    dragMoved = false
     overlay.hideHover()
   }
 
   const onSuppressOnly = (event: Event): void => {
+    if (textEditing !== null && event.target === overlay.host) return
     if (armed) suppress(event)
   }
 
   const onKeyDown = (event: KeyboardEvent): void => {
+    if (textEditing !== null) {
+      if (event.key === 'Escape') {
+        suppress(event)
+        finishTextEditing(textEditing, false)
+        return
+      }
+      if (event.key === 'Enter') {
+        suppress(event)
+        finishTextEditing(textEditing, true)
+        return
+      }
+      return
+    }
     if (!armed || event.key !== 'Escape') return
     suppress(event)
+    if (visualDrag !== null) {
+      visualDrag = null
+      activeVisual = null
+      renderVisuals()
+      return
+    }
     if (drag !== null) {
       drag = null
+      dragMoved = false
       overlay.hideHover()
       return
     }
@@ -413,15 +646,30 @@ export function installAgent(): InternalAgentApi {
   const onScrollOrResize = (): void => {
     if (!armed) return
     scheduleShieldSync()
+    if (visualDrag !== null) {
+      renderVisuals()
+      return
+    }
     if (mode === 'region') {
       if (drag !== null) updateRegionPreview()
+      return
+    }
+    if (mode === 'element') {
+      if (drag !== null && dragMoved) updateRegionPreview()
+      else scheduleHover()
       return
     }
     scheduleHover()
   }
 
   const onBlur = (): void => {
+    if (visualDrag !== null) {
+      visualDrag = null
+      activeVisual = null
+      renderVisuals()
+    }
     drag = null
+    dragMoved = false
     lastPointer = null
     cancelHoverFrame()
     resetHoverCache()
@@ -465,6 +713,19 @@ export function installAgent(): InternalAgentApi {
     overlay.clearMarks()
   }
 
+  function clearVisual(): void {
+    if (textEditing !== null) finishTextEditing(textEditing, false)
+    visualMarks.length = 0
+    visualDrag = null
+    activeVisual = null
+    renderVisuals()
+    emitVisualCount()
+  }
+
+  function visualCount(): number {
+    return visualMarks.length
+  }
+
   function drain(): string {
     if (armed) syncIframeShields()
     const payload = JSON.stringify(queue)
@@ -477,6 +738,8 @@ export function installAgent(): InternalAgentApi {
     pauseForCapture()
     cancelHoverFrame()
     toolSurface.clearRefs()
+    if (textEditing !== null) finishTextEditing(textEditing, false)
+    visualMarks.length = 0
     overlay.dispose()
     queue.length = 0
     if (globalScope[AGENT_GLOBAL] === api) delete globalScope[AGENT_GLOBAL]
@@ -489,6 +752,8 @@ export function installAgent(): InternalAgentApi {
     isArmed: () => armed,
     setMarks,
     clearMarks,
+    clearVisual,
+    visualCount,
     drain,
     run: (commandJson: string): string => {
       if (typeof commandJson !== 'string' || commandJson.length > LIMITS.maxAgentRunLength) {
