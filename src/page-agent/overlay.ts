@@ -291,7 +291,7 @@ export class Overlay {
     wrap.style.position = 'absolute'
     wrap.style.left = `${anchor.left}px`
     wrap.style.top = `${anchor.top}px`
-    wrap.style.maxWidth = '260px'
+    if (this.editingOrder === mark.order || (mark.comment ?? '') !== '') wrap.style.width = '248px'
     wrap.style.display = 'flex'
     wrap.style.alignItems = 'flex-start'
     wrap.style.gap = '4px'
@@ -385,7 +385,8 @@ export class Overlay {
       if (comment !== '') {
         const chip = makeDiv(document)
         chip.textContent = comment
-        chip.style.maxWidth = '228px'
+        chip.style.flex = '1 1 auto'
+        chip.style.minWidth = '0'
         chip.style.maxHeight = '64px'
         chip.style.overflow = 'hidden'
         chip.style.padding = '6px 8px'
