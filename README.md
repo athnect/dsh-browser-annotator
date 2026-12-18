@@ -21,7 +21,7 @@ Browser Annotator is a community plugin. It is not an official DeepSeek product.
 
 ## Requirements
 
-- DSH Desktop 0.3.x. Verified against DSH Desktop 0.3.0-rc.2 with the Desktop browser guest-lease bridge at protocol version `1`.
+- DSH Desktop 0.3.x. Verified against DSH Desktop 0.3.0-rc.4 with the Desktop browser guest-lease bridge at protocol version `1`.
 - Windows, Ubuntu, or macOS. CI runs the automated suite on all three; manual smoke target order is Windows, Ubuntu, then macOS.
 - Node.js 24.15 or later for development and tests.
 - The plugin is installed from GitHub. No npm package is published.
@@ -39,7 +39,7 @@ dsh plugin --profile desktop add github:athnect/dsh-browser-annotator
 To pin this version (once its release tag is published):
 
 ```sh
-dsh plugin --profile desktop add github:athnect/dsh-browser-annotator#v0.3.0
+dsh plugin --profile desktop add github:athnect/dsh-browser-annotator#v0.4.0
 ```
 
 If your DSH build installs plugins through its plugin manager, add the same target to the desktop profile. Restart or reload DSH Desktop if the Browser changes do not appear immediately.
@@ -147,7 +147,7 @@ Browser Annotator adds no plugin-level approval prompt. Mutating tools (`click`,
 - Saved-address restore is URL and title only, and only after the user chooses **Restore**; page memory, forms, and native history are not restored.
 - The built-in Browser remains authoritative for layout, shortcut, guide, and tab type. While the plugin is enabled, built-in Browser body/title UI changes do not automatically appear.
 - Version 0.3 uses generic DSH tool cards and no custom tool-view slot. Tools must be read and called through their names, descriptions, and rendered text.
-- The plugin depends on an undocumented DSH Desktop capability, the guest-lease browser bridge used by the built-in Browser. It gates on protocol version `1` and is verified against DSH Desktop 0.3.0-rc.2; see the changelog for release verification.
+- The plugin depends on an undocumented DSH Desktop capability, the guest-lease browser bridge used by the built-in Browser. It gates on protocol version `1` and is verified against DSH Desktop 0.3.0-rc.4; see the changelog for release verification.
 - A v0.1 **Annotator** tab is not converted into a Browser tab and its pending batch is not migrated. The migration notice only opens the Browser and closes the old tab.
 - Version 0.3 uses real-webview features (`executeJavaScript`, `sendInputEvent`, `insertText`, and `capturePage` media capture) validated in the DSH Desktop guest; see the CHANGELOG verification record for what was exercised on which OS.
 

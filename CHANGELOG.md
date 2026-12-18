@@ -2,7 +2,7 @@
 
 All notable changes to Browser Annotator are recorded here. The project follows semantic versioning.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-18
 
 ### Added
 
@@ -19,7 +19,12 @@ All notable changes to Browser Annotator are recorded here. The project follows 
 - **Send** no longer calls the session prompt directly. It stages the feedback in the chat composer as a `Page selection` quote (`inputActions.insertQuote`) plus real screenshot/recording draft attachments (`conversation.createDrafts` + `inputActions.addAttachments`), clears the annotations, and closes the overlay. The user's own Send in the chat box delivers the message. A refused quote/attachment rolls the staged pieces back and keeps the batch for retry.
 - Composer staging replaced the old direct-upload prompt path; new failure messages cover composer/attachment/quote refusal.
 
-## [0.3.0] - Unreleased
+### Verification
+
+- **Automated (Windows, Node 24.22.3):** `npm run check` passes — typecheck, repository guards, 224 Vitest tests across 27 files, 47 Playwright Chromium tests, and the build-drift check against committed `lib/` and `dist/` artifacts.
+- **Live DSH Desktop 0.3.0-rc.4 Browser smoke (ATHNECT website v11 mock):** selected two elements, saved a comment beside each box, re-opened the first from its pencil and edited it, then pressed Send. The overlay closed, annotations cleared, and the chat composer held an unsent `Page selection 2 items` quote with a screenshot attachment; no message was sent. Reopening the overlay showed no stale boxes, and Close cleared a fresh selection. The live pass also caught and fixed a saved-comment chip that wrapped one letter per line.
+
+## [0.3.0] - 2026-12-18
 
 ### Added
 
