@@ -192,6 +192,7 @@ export function installAgent(): InternalAgentApi {
   const queue: PageEvent[] = []
   const disposers: Array<() => void> = []
   let armed = false
+  let feedbackOpen = false
   let mode: AgentTool | null = null
   let drag: DragState | null = null
   let dragMoved = false
@@ -405,7 +406,11 @@ export function installAgent(): InternalAgentApi {
       return false
     }
     if (textEditing !== null) finishTextEditing(textEditing, false)
-    if (!armed) queue.length = 0
+    if (!armed) {
+      for (let index = queue.length - 1; index >= 0; index -= 1) {
+        if (queue[index]?.type !== 'comment') queue.splice(index, 1)
+      }
+    }
     armed = true
     mode = nextMode
     drag = null
@@ -643,7 +648,14 @@ export function installAgent(): InternalAgentApi {
       }
       return
     }
-    if (!armed || event.key !== 'Escape') return
+    if (event.key !== 'Escape') return
+    if (!armed) {
+      if (feedbackOpen) {
+        suppress(event)
+        emit({ v: PROTOCOL_VERSION, type: 'cancel' })
+      }
+      return
+    }
     suppress(event)
     if (visualDrag !== null) {
       visualDrag = null
@@ -772,6 +784,9 @@ export function installAgent(): InternalAgentApi {
     clearVisual,
     visualCount,
     commitCommentEdit: () => overlay.commitCommentEdit(),
+    setFeedbackOpen: (open: boolean) => {
+      feedbackOpen = open
+    },
     drain,
     run: (commandJson: string): string => {
       if (typeof commandJson !== 'string' || commandJson.length > LIMITS.maxAgentRunLength) {

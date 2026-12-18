@@ -84,7 +84,8 @@ visual marks, bridge protocol, navigation/lifecycle behavior).
   browser `File`s, register them with the DSH conversation service
   (`createDrafts(sessionId, files, uploadImages)`), then append the returned
   ids with `inputActions.addAttachments(ids)`. The composer shows its normal
-  attachment chips and uploads them when the user sends.
+  attachment chips and owns their upload; the message still goes only on the
+  user's Send in the chat box.
 - Order and rollback: capture the screenshot first; create drafts and add the
   attachments; insert the quote. If any step is refused, remove/release what
   this Send added and leave the batch, overlay and media untouched, showing an

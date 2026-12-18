@@ -166,6 +166,7 @@ export interface AgentApi {
   clearVisual(): void
   visualCount(): number
   commitCommentEdit(): void
+  setFeedbackOpen(open: boolean): void
   drain(): string
   run(commandJson: string): string
 }

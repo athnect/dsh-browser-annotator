@@ -163,3 +163,48 @@ test('a new selection opens its own comment editor after the previous comment is
     { v: 1, type: 'comment', order: 2, comment: 'Second' },
   ])
 })
+
+test('keeps a committed comment event when the page agent is armed again', async ({ page }) => {
+  await openFixture(page)
+  await setMarks(page, [mark()])
+  await page.keyboard.type('Persist me')
+  await page.keyboard.press('Enter')
+  await page.evaluate(() => (window as unknown as WindowWithAgent).__DSH_BROWSER_ANNOTATOR__.arm('element'))
+
+  expect(await drain(page)).toEqual([
+    { v: 1, type: 'comment', order: 1, comment: 'Persist me' },
+  ])
+})
+
+test('commits the open comment before the pencil opens another selection editor', async ({ page }) => {
+  await openFixture(page)
+  await setMarks(page, [mark()])
+  await page.keyboard.type('Draft for one')
+  await setMarks(page, [
+    mark(),
+    { ...mark(), order: 2, comment: 'Second saved', rect: { x: 100, y: 220, width: 100, height: 30 } },
+  ])
+  expect(await hostAttr(page, 'data-comment-editing')).toBe('1')
+
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+
+  expect(await hostAttr(page, 'data-comment-editing')).toBe('2')
+  expect(await drain(page)).toEqual([
+    { v: 1, type: 'comment', order: 1, comment: 'Draft for one' },
+  ])
+})
+
+test('Escape while disarmed emits cancel only when feedback is marked open', async ({ page }) => {
+  await openFixture(page)
+  await setMarks(page, [mark()])
+  await page.keyboard.press('Escape')
+  expect(await drain(page)).toEqual([])
+
+  await page.evaluate(() =>
+    (window as unknown as WindowWithAgent).__DSH_BROWSER_ANNOTATOR__.setFeedbackOpen(true),
+  )
+  await page.keyboard.press('Escape')
+  expect(await drain(page)).toEqual([{ v: 1, type: 'cancel' }])
+})

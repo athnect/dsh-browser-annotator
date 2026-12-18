@@ -183,6 +183,34 @@ describe('Browser annotation runtime', () => {
     expect(rootAttribute('data-selection-count')).toBe('1')
   })
 
+  it('drains a saved comment while the page tool is disarmed', async () => {
+    const harness = createBrowserHarness()
+    await startReadyTab(harness)
+    const view = harness.views[0]!
+    await selectViaUi(harness)
+    fireEvent.click(toolButton('Interact with page'))
+    await waitFor(() => {
+      expect(view.armed).toBeNull()
+    })
+
+    act(() => {
+      view.queue.push({ v: 1, type: 'comment', order: 1, comment: 'Saved while interacting' })
+    })
+    await waitFor(
+      () => {
+        const calls = view.executeJavaScript.mock.calls.map((call) => String(call[0]))
+        if (
+          !calls.some(
+            (code) => code.includes('api.setMarks(') && code.includes('"comment":"Saved while interacting"'),
+          )
+        ) {
+          throw new Error('waiting for the comment mark')
+        }
+      },
+      { timeout: 3000 },
+    )
+  })
+
   it('opens the floating feedback UI from the URL-bar toggle and closes it again', async () => {
     const harness = createBrowserHarness()
     await startReadyTab(harness)

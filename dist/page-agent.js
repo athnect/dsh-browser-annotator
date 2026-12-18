@@ -364,6 +364,7 @@
           autoSize();
         });
         textarea.addEventListener("keydown", (event) => {
+          if (event.isComposing) return;
           if (event.key === "Enter" && !event.shiftKey) {
             event.preventDefault();
             event.stopPropagation();
@@ -513,6 +514,7 @@
     beginCommentEdit(order) {
       const mark = this.marks.find((entry) => entry.order === order);
       if (mark === void 0) return;
+      if (this.editingOrder !== null && this.editingOrder !== order) this.commitCommentEdit();
       this.editingOrder = order;
       this.editDraft = mark.comment ?? "";
       this.renderMarks();
@@ -539,6 +541,9 @@
     }
     isEditingComment() {
       return this.editingOrder !== null;
+    }
+    hasMarks() {
+      return this.marks.length > 0;
     }
     isCommentUiPoint(clientX, clientY) {
       for (const element of this.commentUiElements) {
@@ -1965,6 +1970,7 @@
     const queue = [];
     const disposers = [];
     let armed = false;
+    let feedbackOpen = false;
     let mode = null;
     let drag = null;
     let dragMoved = false;
@@ -2148,7 +2154,11 @@
         return false;
       }
       if (textEditing !== null) finishTextEditing(textEditing, false);
-      if (!armed) queue.length = 0;
+      if (!armed) {
+        for (let index = queue.length - 1; index >= 0; index -= 1) {
+          if (queue[index]?.type !== "comment") queue.splice(index, 1);
+        }
+      }
       armed = true;
       mode = nextMode;
       drag = null;
@@ -2366,7 +2376,14 @@
         }
         return;
       }
-      if (!armed || event.key !== "Escape") return;
+      if (event.key !== "Escape") return;
+      if (!armed) {
+        if (feedbackOpen) {
+          suppress(event);
+          emit({ v: PROTOCOL_VERSION, type: "cancel" });
+        }
+        return;
+      }
       suppress(event);
       if (visualDrag !== null) {
         visualDrag = null;
@@ -2479,6 +2496,9 @@
       clearVisual,
       visualCount,
       commitCommentEdit: () => overlay.commitCommentEdit(),
+      setFeedbackOpen: (open) => {
+        feedbackOpen = open;
+      },
       drain,
       run: (commandJson) => {
         if (typeof commandJson !== "string" || commandJson.length > LIMITS.maxAgentRunLength) {

@@ -344,6 +344,7 @@ export class Overlay {
         autoSize()
       })
       textarea.addEventListener('keydown', (event) => {
+        if (event.isComposing) return
         if (event.key === 'Enter' && !event.shiftKey) {
           event.preventDefault()
           event.stopPropagation()
@@ -500,6 +501,7 @@ export class Overlay {
   beginCommentEdit(order: number): void {
     const mark = this.marks.find((entry) => entry.order === order)
     if (mark === undefined) return
+    if (this.editingOrder !== null && this.editingOrder !== order) this.commitCommentEdit()
     this.editingOrder = order
     this.editDraft = mark.comment ?? ''
     this.renderMarks()
@@ -529,6 +531,10 @@ export class Overlay {
 
   isEditingComment(): boolean {
     return this.editingOrder !== null
+  }
+
+  hasMarks(): boolean {
+    return this.marks.length > 0
   }
 
   isCommentUiPoint(clientX: number, clientY: number): boolean {

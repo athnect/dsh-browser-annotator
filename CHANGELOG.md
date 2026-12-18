@@ -7,7 +7,7 @@ All notable changes to Browser Annotator are recorded here. The project follows 
 ### Added
 
 - Per-selection inline comment boxes in the page overlay: selecting an element or region opens a small comment editor beside its box, the highlight stays visible while typing, Enter/✓ saves, and the saved comment shows an edit (pencil) button that reopens the same box prefilled. Comments are stored on `PendingSelection.comment` (up to 2,000 characters) and stay the `User comment:` line in the feedback context.
-- Page-event envelope v1 adds `{ v: 1, type: "comment", order, comment }`; the page agent API adds `commitCommentEdit()` so an open edit can be committed before Send builds its payload. API version stays 3.
+- Page-event envelope v1 adds `{ v: 1, type: "comment", order, comment }`; the page agent API adds `commitCommentEdit()` so an open edit can be committed before Send builds its payload, and `setFeedbackOpen(boolean)` so Escape still closes the overlay while the page tool is disarmed (Interact mode). API version stays 3. Pending comment events survive a re-arm, and comments drain while the overlay is open even without an armed page tool.
 
 ### Fixed
 

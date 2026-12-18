@@ -115,6 +115,8 @@ const AGENT_SET_MARKS = (marks: readonly SelectionMark[]): string =>
 const AGENT_CLEAR_VISUAL = `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];if(api&&typeof api.clearVisual==='function')api.clearVisual();return true})()`
 const AGENT_VISUAL_COUNT = `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];return api&&typeof api.visualCount==='function'?api.visualCount():0})()`
 const AGENT_COMMIT_COMMENT = `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];if(api&&typeof api.commitCommentEdit==='function')api.commitCommentEdit();return true})()`
+const AGENT_SET_FEEDBACK_OPEN = (open: boolean): string =>
+  `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];if(api&&typeof api.setFeedbackOpen==='function')api.setFeedbackOpen(${JSON.stringify(open)});return true})()`
 const AGENT_RUN = (commandJson: string): string =>
   `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];return api&&typeof api.run==='function'?api.run(${JSON.stringify(commandJson)}):JSON.stringify({ok:false,error:{code:'agent-unavailable',message:'The page agent is not available.'}})})()`
 const AGENT_INJECT = `${agentSource}\n;${AGENT_PROBE}`
@@ -1304,7 +1306,8 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
   }, [tab.visible, closeFeedback])
 
   React.useEffect(() => {
-    if (pageTool === null || tab.visible === false) return undefined
+    if (tab.visible === false) return undefined
+    if (pageTool === null && !feedbackOpen) return undefined
     let stopped = false
     let running = false
     const timer = window.setInterval(() => {
@@ -1320,7 +1323,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       stopped = true
       window.clearInterval(timer)
     }
-  }, [pageTool, tab.visible, applyVisualCount])
+  }, [pageTool, tab.visible, feedbackOpen, applyVisualCount])
 
   const marksSignature = batch.items
     .map((item) =>
@@ -1339,7 +1342,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     .join('|')
   const marks = React.useMemo(
     () => marksForUrl(batch, currentUrl),
-    // Comments do not change pins; only the mark geometry and page do.
+    // Comments travel with the mark geometry so the page can show saved comment chips.
     [marksSignature, currentUrl],
   )
 
@@ -1349,6 +1352,13 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     if (view === null) return
     void runAgentCommand(view, AGENT_SET_MARKS(marks))
   }, [marks, agentReady, guest])
+
+  React.useEffect(() => {
+    if (!agentReady || guest !== 'ready') return
+    const view = webviewRef.current
+    if (view === null) return
+    void runAgentCommand(view, AGENT_SET_FEEDBACK_OPEN(feedbackOpen))
+  }, [feedbackOpen, agentReady, guest])
 
   const processAgentDrain = (raw: unknown): void => {
     const parsed = parseAgentDrain(raw)
