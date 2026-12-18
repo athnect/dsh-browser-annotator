@@ -6,6 +6,8 @@ import { COPY } from '../../src/client/copy'
 import type {
   BrowserBridgeHandle,
   BrowserTabProps,
+  ConversationService,
+  DraftAttachment,
   FileUploadService,
   FileUploadResult,
   ImageUploadResult,
@@ -43,6 +45,7 @@ export interface FakeWebview extends HTMLElement {
   visualCount: number
   emitVisual(count: number): void
   runHandler: ((command: Record<string, unknown>) => unknown) | null
+  pendingComment: { order: number; comment: string } | null
   deferProbes: number
   pendingProbes: Array<(value: number) => void>
   loadURLs: string[]
@@ -85,7 +88,16 @@ export interface BrowserHarness {
   bridge: FakeBrowserBridge
   tab: TabInfo & { actions: TabActions }
   abortController: AbortController
-  inputActions: InputActions & { insertQuote: ReturnType<typeof vi.fn> }
+  inputActions: InputActions & {
+    insertQuote: ReturnType<typeof vi.fn>
+    addAttachments: ReturnType<typeof vi.fn>
+    removeAttachment: ReturnType<typeof vi.fn>
+  }
+  conversation: ConversationService & {
+    createDrafts: ReturnType<typeof vi.fn>
+    releaseDraftAttachments: ReturnType<typeof vi.fn>
+    releaseDraftAttachment: ReturnType<typeof vi.fn>
+  }
   sessionPrompt: ReturnType<typeof vi.fn>
   fileUpload: { uploadImage: ReturnType<typeof vi.fn>; upload: ReturnType<typeof vi.fn> }
   openTab: ReturnType<typeof vi.fn>
@@ -109,6 +121,7 @@ export interface BrowserHarnessOptions {
   title?: string
   sessionId?: string
   insertQuoteResult?: boolean
+  addAttachmentsResult?: boolean
   sessionAvailable?: boolean
   uploadResult?: ImageUploadResult
   redirectWorkspace?: boolean
@@ -144,6 +157,7 @@ function fakeWebview(
   view.visualClearCalls = 0
   view.visualCount = 0
   view.runHandler = null
+  view.pendingComment = null
   view.deferProbes = 0
   view.pendingProbes = []
   view.loadURLs = []
@@ -273,6 +287,13 @@ function fakeWebview(
       }
       return JSON.stringify(defaultRun(command, view))
     }
+    if (code.includes('api.commitCommentEdit')) {
+      if (view.pendingComment !== null) {
+        view.queue.push({ v: 1, type: 'comment', order: view.pendingComment.order, comment: view.pendingComment.comment })
+        view.pendingComment = null
+      }
+      return true
+    }
     if (code.includes('api.drain')) return JSON.stringify(view.queue.splice(0))
     if (code.includes('api.clearVisual')) {
       view.visualClearCalls += 1
@@ -371,7 +392,28 @@ export function createBrowserHarness(options: BrowserHarnessOptions = {}): Brows
     binding: () => (options.sessionAvailable === false ? undefined : { session: { prompt: sessionPrompt } }),
   }
   const insertQuote = vi.fn((_text: string, _summary?: QuoteSummary) => options.insertQuoteResult ?? true)
-  const inputActions: InputActions & { insertQuote: ReturnType<typeof vi.fn> } = { insertQuote }
+  const addAttachments = vi.fn((_ids: readonly string[]) => options.addAttachmentsResult ?? true)
+  const removeAttachment = vi.fn((_id: string) => true)
+  const inputActions: InputActions & {
+    insertQuote: ReturnType<typeof vi.fn>
+    addAttachments: ReturnType<typeof vi.fn>
+    removeAttachment: ReturnType<typeof vi.fn>
+  } = { insertQuote, addAttachments, removeAttachment }
+  const createDrafts = vi.fn(
+    (_sessionId: string, files: readonly File[], _uploadImages: boolean): readonly DraftAttachment[] =>
+      files.map((_file, index) => ({ id: `draft-${index + 1}` })),
+  )
+  const releaseDraftAttachments = vi.fn()
+  const releaseDraftAttachment = vi.fn()
+  const conversation = {
+    createDrafts,
+    releaseDraftAttachments,
+    releaseDraftAttachment,
+  } as ConversationService & {
+    createDrafts: ReturnType<typeof vi.fn>
+    releaseDraftAttachments: ReturnType<typeof vi.fn>
+    releaseDraftAttachment: ReturnType<typeof vi.fn>
+  }
   const uploadImage = vi.fn(
     async (): Promise<ImageUploadResult> =>
       options.uploadResult ?? { ok: true, value: { receiptId: 'receipt-1' } },
@@ -410,6 +452,7 @@ export function createBrowserHarness(options: BrowserHarnessOptions = {}): Brows
     useTabInfo,
     useWorkspaces,
     inputActions,
+    conversation,
     t,
     sessions,
     fileUpload: fileUpload as unknown as FileUploadService,
@@ -424,6 +467,7 @@ export function createBrowserHarness(options: BrowserHarnessOptions = {}): Brows
     tab,
     abortController,
     inputActions,
+    conversation,
     sessionPrompt,
     fileUpload,
     openTab,

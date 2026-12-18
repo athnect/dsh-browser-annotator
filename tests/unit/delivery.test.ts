@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 import { LIMITS, type PendingSelection } from '../../src/shared/contract'
-import type {
-  FileUploadResult,
-  FileUploadService,
-  InputActions,
-  SessionFace,
-} from '../../src/client/dsh-types'
-import { addToPrompt, blobFromPngDataUrl, buildQuoteSummary, sendToSession } from '../../src/client/delivery'
+import type { ConversationService, DraftAttachment, InputActions } from '../../src/client/dsh-types'
+import {
+  addToPrompt,
+  blobFromPngDataUrl,
+  buildQuoteSummary,
+  stageFeedbackInComposer,
+  type StageFeedbackOptions,
+} from '../../src/client/delivery'
 
 const pageUrl = 'https://shop.example/checkout?user=alice&token=secret'
 
@@ -49,23 +50,38 @@ function oversizedItems(): PendingSelection[] {
   )
 }
 
-function inputActions(returnValue = true) {
-  const insertQuote = vi.fn((_text: string, _summary?: unknown) => returnValue)
-  return { insertQuote, value: { insertQuote } as unknown as InputActions }
+function inputActions(options: { insertQuote?: boolean; addAttachments?: boolean } = {}) {
+  const insertQuote = vi.fn((_text: string, _summary?: unknown) => options.insertQuote ?? true)
+  const addAttachments = vi.fn((_ids: readonly string[]) => options.addAttachments ?? true)
+  const removeAttachment = vi.fn((_id: string) => true)
+  return {
+    insertQuote,
+    addAttachments,
+    removeAttachment,
+    value: { insertQuote, addAttachments, removeAttachment } as unknown as InputActions,
+  }
 }
 
-function session(result: { ok: boolean } = { ok: true }) {
-  const prompt = vi.fn(async (..._args: unknown[]) => result)
-  return { prompt, value: { prompt } as unknown as SessionFace }
+function conversation() {
+  const createDrafts = vi.fn((_sessionId: string, files: readonly File[], _uploadImages: boolean): readonly DraftAttachment[] =>
+    files.map((_file, index) => ({ id: `draft-${index + 1}` })),
+  )
+  const releaseDraftAttachments = vi.fn()
+  const releaseDraftAttachment = vi.fn()
+  return {
+    createDrafts,
+    releaseDraftAttachments,
+    releaseDraftAttachment,
+    value: { createDrafts, releaseDraftAttachments, releaseDraftAttachment } as unknown as ConversationService,
+  }
 }
 
-function fileUpload(result: unknown = { ok: true, value: { receiptId: 'receipt-1' } }) {
-  const uploadImage = vi.fn(async (..._args: unknown[]) => result)
-  const upload = vi.fn(async (..._args: unknown[]): Promise<FileUploadResult> => ({
-    ok: true,
-    value: { receiptId: 'recording-receipt-1' },
-  }))
-  return { uploadImage, upload, value: { uploadImage, upload } as unknown as FileUploadService }
+const base: Omit<StageFeedbackOptions, 'inputActions' | 'conversation'> = {
+  items: [makeItem(1)],
+  currentPageUrl: pageUrl,
+  sessionId: 's-1',
+  includeScreenshot: false,
+  uploadImages: true,
 }
 
 describe('buildQuoteSummary', () => {
@@ -108,7 +124,7 @@ describe('addToPrompt', () => {
 
   it('reports a missing composer or a rejected insertion', () => {
     expect(addToPrompt([makeItem(1)], undefined)).toEqual({ ok: false, reason: 'insert-unavailable' })
-    const rejected = inputActions(false)
+    const rejected = inputActions({ insertQuote: false })
     expect(addToPrompt([makeItem(1)], rejected.value)).toEqual({ ok: false, reason: 'insert-rejected' })
     expect(rejected.insertQuote).toHaveBeenCalledTimes(1)
   })
@@ -149,355 +165,268 @@ describe('blobFromPngDataUrl', () => {
   })
 })
 
-describe('sendToSession', () => {
-  const base = {
-    items: [makeItem(1)],
-    currentPageUrl: pageUrl,
-    sessionId: 's-1',
-    includeScreenshot: false,
-  }
-
-  it('returns empty for an empty batch and does not touch the session', async () => {
-    const fakeSession = session()
-    const upload = fileUpload()
+describe('stageFeedbackInComposer', () => {
+  it('returns empty for an empty payload without touching the composer', async () => {
+    const actions = inputActions()
+    const drafts = conversation()
     const captureScreenshot = vi.fn(async () => new Blob())
     expect(
-      await sendToSession({
+      await stageFeedbackInComposer({
         ...base,
         items: [],
-        session: fakeSession.value,
-        fileUpload: upload.value,
+        inputActions: actions.value,
+        conversation: drafts.value,
         captureScreenshot,
       }),
     ).toEqual({ ok: false, reason: 'empty' })
-    expect(fakeSession.prompt).not.toHaveBeenCalled()
-    expect(upload.uploadImage).not.toHaveBeenCalled()
+    expect(captureScreenshot).not.toHaveBeenCalled()
+    expect(drafts.createDrafts).not.toHaveBeenCalled()
+    expect(actions.insertQuote).not.toHaveBeenCalled()
   })
 
-  it('returns context-too-large before uploading or prompting', async () => {
-    const fakeSession = session()
-    const upload = fileUpload()
+  it('returns context-too-large before capturing or staging', async () => {
+    const actions = inputActions()
+    const drafts = conversation()
     const captureScreenshot = vi.fn(async () => new Blob())
     expect(
-      await sendToSession({
+      await stageFeedbackInComposer({
         ...base,
         items: oversizedItems(),
         includeScreenshot: true,
-        session: fakeSession.value,
-        fileUpload: upload.value,
+        inputActions: actions.value,
+        conversation: drafts.value,
         captureScreenshot,
       }),
     ).toEqual({ ok: false, reason: 'context-too-large' })
-    expect(upload.uploadImage).not.toHaveBeenCalled()
-    expect(fakeSession.prompt).not.toHaveBeenCalled()
-  })
-
-  it('returns capture-failed without uploading or prompting', async () => {
-    const fakeSession = session()
-    const upload = fileUpload()
-    const captureScreenshot = vi.fn(async (): Promise<Blob | undefined> => undefined)
-    expect(
-      await sendToSession({
-        ...base,
-        includeScreenshot: true,
-        session: fakeSession.value,
-        fileUpload: upload.value,
-        captureScreenshot,
-      }),
-    ).toEqual({ ok: false, reason: 'capture-failed' })
-    expect(upload.uploadImage).not.toHaveBeenCalled()
-    expect(fakeSession.prompt).not.toHaveBeenCalled()
-  })
-
-  it('returns upload-failed without prompting', async () => {
-    const fakeSession = session()
-    const upload = fileUpload({ ok: false })
-    const captureScreenshot = vi.fn(async () => new Blob(['x'], { type: 'image/png' }))
-    expect(
-      await sendToSession({
-        ...base,
-        includeScreenshot: true,
-        session: fakeSession.value,
-        fileUpload: upload.value,
-        captureScreenshot,
-      }),
-    ).toEqual({ ok: false, reason: 'upload-failed' })
-    expect(upload.uploadImage).toHaveBeenCalledTimes(1)
-    expect(fakeSession.prompt).not.toHaveBeenCalled()
-  })
-
-  it('returns session-unavailable without capturing or uploading', async () => {
-    const upload = fileUpload()
-    const captureScreenshot = vi.fn(async () => new Blob())
-    expect(
-      await sendToSession({
-        ...base,
-        includeScreenshot: true,
-        session: undefined,
-        fileUpload: upload.value,
-        captureScreenshot,
-      }),
-    ).toEqual({ ok: false, reason: 'session-unavailable' })
     expect(captureScreenshot).not.toHaveBeenCalled()
-    expect(upload.uploadImage).not.toHaveBeenCalled()
+    expect(actions.insertQuote).not.toHaveBeenCalled()
   })
 
-  it('returns send-failed when the session rejects the prompt', async () => {
-    const fakeSession = session({ ok: false })
-    const upload = fileUpload()
-    const blob = new Blob(['x'], { type: 'image/png' })
-    const captureScreenshot = vi.fn(async () => blob)
-    expect(
-      await sendToSession({
-        ...base,
-        includeScreenshot: true,
-        session: fakeSession.value,
-        fileUpload: upload.value,
-        captureScreenshot,
-      }),
-    ).toEqual({ ok: false, reason: 'send-failed' })
-    expect(upload.uploadImage).toHaveBeenCalledTimes(1)
-    expect(fakeSession.prompt).toHaveBeenCalledTimes(1)
-  })
-
-  it('uploads one PNG and sends file content before the context text', async () => {
-    const fakeSession = session({ ok: true })
-    const upload = fileUpload()
-    const blob = new Blob(['png-bytes'], { type: 'image/png' })
-    const captureScreenshot = vi.fn(async () => blob)
-    const result = await sendToSession({
-      ...base,
-      items: [makeItem(1), makeItem(2)],
-      includeScreenshot: true,
-      session: fakeSession.value,
-      fileUpload: upload.value,
-      captureScreenshot,
-    })
-    expect(result).toEqual({ ok: true })
-    expect(upload.uploadImage).toHaveBeenCalledTimes(1)
-    expect(upload.uploadImage).toHaveBeenCalledWith(
-      's-1',
-      blob,
-      'image/png',
-      'browser-annotator.png',
-    )
-    expect(fakeSession.prompt).toHaveBeenCalledTimes(1)
-    const [content, mode] = fakeSession.prompt.mock.calls[0] as [
-      Array<{ type: string; text?: string; receiptId?: string }>,
-      string,
-    ]
-    expect(mode).toBe('queue')
-    expect(content).toHaveLength(2)
-    expect(content[0]).toEqual({ type: 'file', receiptId: 'receipt-1' })
-    expect(content[1].type).toBe('text')
-    expect(content[1].text).toContain('Browser selection context (v1).')
-    expect(content[1].text).toContain('Screenshot: attached for the current page')
-  })
-
-  it('sends only text when the screenshot is not requested', async () => {
-    const fakeSession = session({ ok: true })
-    const upload = fileUpload()
-    const captureScreenshot = vi.fn(async () => new Blob())
-    const result = await sendToSession({
-      ...base,
-      session: fakeSession.value,
-      fileUpload: upload.value,
-      captureScreenshot,
-    })
-    expect(result).toEqual({ ok: true })
-    expect(captureScreenshot).not.toHaveBeenCalled()
-    expect(upload.uploadImage).not.toHaveBeenCalled()
-    expect(fakeSession.prompt).toHaveBeenCalledTimes(1)
-    const [content, mode] = fakeSession.prompt.mock.calls[0] as [
-      Array<{ type: string; text?: string }>,
-      string,
-    ]
-    expect(mode).toBe('queue')
-    expect(content).toHaveLength(1)
-    expect(content[0].type).toBe('text')
-    expect(content[0].text).toContain('Browser selection context (v1).')
-    expect(content[0].text).not.toContain('Screenshot:')
-  })
-
-  it('sends a prompt-only instruction without capturing a screenshot', async () => {
-    const fakeSession = session({ ok: true })
-    const upload = fileUpload()
-    const captureScreenshot = vi.fn(async () => new Blob())
-    const result = await sendToSession({
-      ...base,
-      items: [],
-      instruction: 'Make the heading shorter.',
-      includeScreenshot: false,
-      session: fakeSession.value,
-      fileUpload: upload.value,
-      captureScreenshot,
-    })
-    expect(result).toEqual({ ok: true })
-    expect(captureScreenshot).not.toHaveBeenCalled()
-    expect(upload.uploadImage).not.toHaveBeenCalled()
-    expect(fakeSession.prompt).toHaveBeenCalledTimes(1)
-    expect(fakeSession.prompt.mock.calls[0]?.[0]).toEqual([
-      { type: 'text', text: 'Make the heading shorter.' },
-    ])
-  })
-
-  it('sends drawn annotations, the instruction, and a screenshot together', async () => {
-    const fakeSession = session({ ok: true })
-    const upload = fileUpload()
-    const blob = new Blob(['png-bytes'], { type: 'image/png' })
-    const captureScreenshot = vi.fn(async () => blob)
-    const result = await sendToSession({
-      ...base,
-      items: [],
-      pageTitle: 'Example Store - Checkout',
-      instruction: 'Match this spacing.',
-      visualAnnotationCount: 2,
-      includeScreenshot: true,
-      session: fakeSession.value,
-      fileUpload: upload.value,
-      captureScreenshot,
-    })
-    expect(result).toEqual({ ok: true })
-    expect(captureScreenshot).toHaveBeenCalledTimes(1)
-    expect(upload.uploadImage).toHaveBeenCalledTimes(1)
-    const [content] = fakeSession.prompt.mock.calls[0] as [
-      Array<{ type: string; text?: string; receiptId?: string }>,
-    ]
-    expect(content).toHaveLength(2)
-    expect(content[0]).toEqual({ type: 'file', receiptId: 'receipt-1' })
-    expect(content[1]?.text).toContain('Browser feedback context (v1).')
-    expect(content[1]?.text).toContain('User instruction:\nMatch this spacing.')
-    expect(content[1]?.text).toContain('Visual annotations: 2 marks are drawn on the attached screenshot.')
-    expect(content[1]?.text).toContain('Page: Example Store - Checkout')
-  })
-
-  it('refuses drawn annotations without a screenshot before uploading or prompting', async () => {
-    const fakeSession = session({ ok: true })
-    const upload = fileUpload()
+  it('rejects an invalid visual annotation count before capturing', async () => {
+    const actions = inputActions()
+    const drafts = conversation()
     const captureScreenshot = vi.fn(async () => new Blob())
     expect(
-      await sendToSession({
+      await stageFeedbackInComposer({
         ...base,
         items: [],
-        instruction: 'Keep it.',
-        visualAnnotationCount: 1,
-        includeScreenshot: false,
-        session: fakeSession.value,
-        fileUpload: upload.value,
-        captureScreenshot,
-      }),
-    ).toEqual({ ok: false, reason: 'capture-failed' })
-    expect(captureScreenshot).not.toHaveBeenCalled()
-    expect(upload.uploadImage).not.toHaveBeenCalled()
-    expect(fakeSession.prompt).not.toHaveBeenCalled()
-  })
-
-  it('rejects an oversized instruction or invalid visual count before prompting', async () => {
-    const fakeSession = session({ ok: true })
-    const upload = fileUpload()
-    expect(
-      await sendToSession({
-        ...base,
-        items: [],
-        instruction: 'x'.repeat(LIMITS.maxFeedbackPromptLength + 1),
-        includeScreenshot: false,
-        session: fakeSession.value,
-        fileUpload: upload.value,
-      }),
-    ).toEqual({ ok: false, reason: 'context-too-large' })
-    expect(
-      await sendToSession({
-        ...base,
-        items: [],
-        instruction: 'Short',
         visualAnnotationCount: LIMITS.maxVisualMarks + 1,
         includeScreenshot: true,
-        session: fakeSession.value,
-        fileUpload: upload.value,
+        inputActions: actions.value,
+        conversation: drafts.value,
+        captureScreenshot,
       }),
     ).toEqual({ ok: false, reason: 'context-too-large' })
-    expect(fakeSession.prompt).not.toHaveBeenCalled()
-  })
-
-  it('uploads a screen recording as a file and describes it in the feedback context', async () => {
-    const fakeSession = session({ ok: true })
-    const upload = fileUpload()
-    const captureScreenshot = vi.fn(async () => new Blob())
-    const blob = new Blob(['webm-bytes'], { type: 'video/webm' })
-    const result = await sendToSession({
-      ...base,
-      items: [],
-      pageTitle: 'Example Store - Checkout',
-      instruction: 'Watch this interaction.',
-      includeScreenshot: false,
-      recording: {
-        blob,
-        name: 'browser-recording.webm',
-        durationMs: 4200,
-        mimeType: 'video/webm',
-      },
-      session: fakeSession.value,
-      fileUpload: upload.value,
-      captureScreenshot,
-    })
-    expect(result).toEqual({ ok: true })
     expect(captureScreenshot).not.toHaveBeenCalled()
-    expect(upload.uploadImage).not.toHaveBeenCalled()
-    expect(upload.upload).toHaveBeenCalledTimes(1)
-    expect(upload.upload.mock.calls[0]?.[0]).toBe('s-1')
-    expect(upload.upload.mock.calls[0]?.[1]).toBe(blob)
-    expect(upload.upload.mock.calls[0]?.[2]).toBe('browser-recording.webm')
-    const [content] = fakeSession.prompt.mock.calls[0] as [
-      Array<{ type: string; receiptId?: string; text?: string }>,
-    ]
-    expect(content).toHaveLength(2)
-    expect(content[0]).toEqual({ type: 'file', receiptId: 'recording-receipt-1' })
-    const text = content[1]?.text ?? ''
-    expect(text).toContain('Browser feedback context (v1).')
-    expect(text).toContain('User instruction:\nWatch this interaction.')
-    expect(text).toContain('Recording: screen recording of the current page attached (0:04, video/webm, 10 B).')
-    expect(text).toContain('Page: Example Store - Checkout')
-    expect(text).not.toContain('Screenshot: attached')
   })
 
-  it('sends an explicit screenshot without annotations or a prompt', async () => {
-    const fakeSession = session({ ok: true })
-    const upload = fileUpload()
-    const captureScreenshot = vi.fn(async () => new Blob(['png'], { type: 'image/png' }))
-    const result = await sendToSession({
+  it('returns composer-unavailable before capturing when the composer or drafts service is missing', async () => {
+    const drafts = conversation()
+    const captureScreenshot = vi.fn(async () => new Blob())
+    expect(
+      await stageFeedbackInComposer({
+        ...base,
+        includeScreenshot: true,
+        conversation: drafts.value,
+        captureScreenshot,
+      }),
+    ).toEqual({ ok: false, reason: 'composer-unavailable' })
+    expect(captureScreenshot).not.toHaveBeenCalled()
+
+    const actions = inputActions()
+    expect(
+      await stageFeedbackInComposer({
+        ...base,
+        includeScreenshot: true,
+        inputActions: actions.value,
+        captureScreenshot,
+      }),
+    ).toEqual({ ok: false, reason: 'composer-unavailable' })
+    expect(captureScreenshot).not.toHaveBeenCalled()
+    expect(actions.insertQuote).not.toHaveBeenCalled()
+  })
+
+  it('returns capture-failed without staging when screenshot capture fails', async () => {
+    const actions = inputActions()
+    const drafts = conversation()
+    const captureScreenshot = vi.fn(async (): Promise<Blob | undefined> => undefined)
+    expect(
+      await stageFeedbackInComposer({
+        ...base,
+        includeScreenshot: true,
+        inputActions: actions.value,
+        conversation: drafts.value,
+        captureScreenshot,
+      }),
+    ).toEqual({ ok: false, reason: 'capture-failed' })
+    expect(drafts.createDrafts).not.toHaveBeenCalled()
+    expect(actions.insertQuote).not.toHaveBeenCalled()
+  })
+
+  it('stages a screenshot File as a draft attachment and inserts the feedback quote', async () => {
+    const actions = inputActions()
+    const drafts = conversation()
+    const blob = new Blob(['png-bytes'], { type: 'image/png' })
+    const captureScreenshot = vi.fn(async () => blob)
+    const items = [makeItem(1), makeItem(2)]
+    const result = await stageFeedbackInComposer({
       ...base,
-      items: [],
-      pageTitle: 'Example Store - Checkout',
-      instruction: '',
+      items,
       includeScreenshot: true,
-      explicitScreenshot: true,
-      session: fakeSession.value,
-      fileUpload: upload.value,
+      inputActions: actions.value,
+      conversation: drafts.value,
       captureScreenshot,
     })
     expect(result).toEqual({ ok: true })
     expect(captureScreenshot).toHaveBeenCalledTimes(1)
-    expect(upload.uploadImage).toHaveBeenCalledTimes(1)
-    const [content] = fakeSession.prompt.mock.calls[0] as [
-      Array<{ type: string; receiptId?: string; text?: string }>,
-    ]
-    expect(content).toHaveLength(2)
-    expect(content[0]).toEqual({ type: 'file', receiptId: 'receipt-1' })
-    const text = content[1]?.text ?? ''
+    expect(drafts.createDrafts).toHaveBeenCalledTimes(1)
+    const [sessionId, files, uploadImages] = drafts.createDrafts.mock.calls[0] as [string, readonly File[], boolean]
+    expect(sessionId).toBe('s-1')
+    expect(uploadImages).toBe(true)
+    expect(files).toHaveLength(1)
+    expect(files[0]!.name).toBe('browser-annotator.png')
+    expect(files[0]!.type).toBe('image/png')
+    expect(files[0]!.size).toBe(blob.size)
+    expect(actions.addAttachments).toHaveBeenCalledWith(['draft-1'])
+    expect(actions.insertQuote).toHaveBeenCalledTimes(1)
+    const [text, summary] = actions.insertQuote.mock.calls[0] as [string, unknown]
+    expect(text).toContain('Browser selection context (v1).')
+    expect(text).toContain('Screenshot: attached for the current page')
+    expect(text).toContain('User comment: "Comment 1"')
+    expect(summary).toEqual(buildQuoteSummary(items))
+  })
+
+  it('passes the uploadImages flag to draft creation', async () => {
+    const actions = inputActions()
+    const drafts = conversation()
+    const result = await stageFeedbackInComposer({
+      ...base,
+      includeScreenshot: true,
+      uploadImages: false,
+      inputActions: actions.value,
+      conversation: drafts.value,
+      captureScreenshot: async () => new Blob(['png'], { type: 'image/png' }),
+    })
+    expect(result).toEqual({ ok: true })
+    expect(drafts.createDrafts.mock.calls[0]?.[2]).toBe(false)
+  })
+
+  it('inserts only text when no screenshot is requested', async () => {
+    const actions = inputActions()
+    const drafts = conversation()
+    const captureScreenshot = vi.fn(async () => new Blob())
+    const result = await stageFeedbackInComposer({
+      ...base,
+      inputActions: actions.value,
+      conversation: drafts.value,
+      captureScreenshot,
+    })
+    expect(result).toEqual({ ok: true })
+    expect(captureScreenshot).not.toHaveBeenCalled()
+    expect(drafts.createDrafts).not.toHaveBeenCalled()
+    expect(actions.addAttachments).not.toHaveBeenCalled()
+    expect(actions.insertQuote).toHaveBeenCalledTimes(1)
+    const [text] = actions.insertQuote.mock.calls[0] as [string]
+    expect(text).toContain('Browser selection context (v1).')
+    expect(text).not.toContain('Screenshot:')
+  })
+
+  it('stages an explicit screenshot without selections and passes no quote summary', async () => {
+    const actions = inputActions()
+    const drafts = conversation()
+    const result = await stageFeedbackInComposer({
+      ...base,
+      items: [],
+      pageTitle: 'Example Store - Checkout',
+      includeScreenshot: true,
+      explicitScreenshot: true,
+      inputActions: actions.value,
+      conversation: drafts.value,
+      captureScreenshot: async () => new Blob(['png'], { type: 'image/png' }),
+    })
+    expect(result).toEqual({ ok: true })
+    expect(drafts.createDrafts).toHaveBeenCalledTimes(1)
+    expect(actions.insertQuote).toHaveBeenCalledTimes(1)
+    const [text, summary] = actions.insertQuote.mock.calls[0] as [string, unknown]
+    expect(summary).toBeUndefined()
     expect(text).toContain('Browser feedback context (v1).')
-    expect(text).toContain('Screenshot: attached for the current page (https://shop.example/checkout?user=redacted&token=redacted).')
+    expect(text).toContain('Screenshot: attached for the current page')
     expect(text).toContain('Page: Example Store - Checkout')
     expect(text).not.toContain('User instruction:')
   })
 
-  it('attaches a screenshot and a recording together in a stable order', async () => {
-    const fakeSession = session({ ok: true })
-    const upload = fileUpload()
-    const captureScreenshot = vi.fn(async () => new Blob(['png'], { type: 'image/png' }))
-    const result = await sendToSession({
+  it('stages drawn annotations with the screenshot wording and page context', async () => {
+    const actions = inputActions()
+    const drafts = conversation()
+    const result = await stageFeedbackInComposer({
       ...base,
       items: [],
-      instruction: 'Watch and check this.',
+      pageTitle: 'Example Store - Checkout',
+      visualAnnotationCount: 2,
+      includeScreenshot: true,
+      inputActions: actions.value,
+      conversation: drafts.value,
+      captureScreenshot: vi.fn(async () => new Blob(['png'], { type: 'image/png' })),
+    })
+    expect(result).toEqual({ ok: true })
+    const [text, summary] = actions.insertQuote.mock.calls[0] as [string, unknown]
+    expect(summary).toBeUndefined()
+    expect(text).toContain('Browser feedback context (v1).')
+    expect(text).toContain('Visual annotations: 2 marks are drawn on the attached screenshot.')
+    expect(text).toContain('Page: Example Store - Checkout')
+  })
+
+  it('refuses drawn annotations without a screenshot before staging', async () => {
+    const actions = inputActions()
+    const drafts = conversation()
+    expect(
+      await stageFeedbackInComposer({
+        ...base,
+        items: [],
+        visualAnnotationCount: 1,
+        includeScreenshot: false,
+        inputActions: actions.value,
+        conversation: drafts.value,
+        captureScreenshot: vi.fn(async () => new Blob()),
+      }),
+    ).toEqual({ ok: false, reason: 'capture-failed' })
+    expect(drafts.createDrafts).not.toHaveBeenCalled()
+    expect(actions.insertQuote).not.toHaveBeenCalled()
+  })
+
+  it('stages a recording as a browser-recording.webm draft File and describes it', async () => {
+    const actions = inputActions()
+    const drafts = conversation()
+    const blob = new Blob(['webm-bytes'], { type: 'video/webm' })
+    const result = await stageFeedbackInComposer({
+      ...base,
+      items: [],
+      pageTitle: 'Example Store - Checkout',
+      includeScreenshot: false,
+      recording: { blob, name: 'browser-recording.webm', durationMs: 4200, mimeType: 'video/webm' },
+      inputActions: actions.value,
+      conversation: drafts.value,
+      captureScreenshot: vi.fn(async () => new Blob()),
+    })
+    expect(result).toEqual({ ok: true })
+    const files = drafts.createDrafts.mock.calls[0]?.[1] as readonly File[]
+    expect(files).toHaveLength(1)
+    expect(files[0]!.name).toBe('browser-recording.webm')
+    expect(files[0]!.type).toBe('video/webm')
+    expect(files[0]!.size).toBe(blob.size)
+    expect(actions.addAttachments).toHaveBeenCalledWith(['draft-1'])
+    const [text] = actions.insertQuote.mock.calls[0] as [string]
+    expect(text).toContain('Browser feedback context (v1).')
+    expect(text).toContain('Recording: screen recording of the current page attached (0:04, video/webm, 10 B).')
+    expect(text).not.toContain('Screenshot: attached')
+  })
+
+  it('attaches a screenshot and a recording together in a stable order', async () => {
+    const actions = inputActions()
+    const drafts = conversation()
+    const result = await stageFeedbackInComposer({
+      ...base,
+      items: [],
       includeScreenshot: true,
       explicitScreenshot: true,
       recording: {
@@ -505,61 +434,79 @@ describe('sendToSession', () => {
         durationMs: 2000,
         mimeType: 'video/webm',
       },
-      session: fakeSession.value,
-      fileUpload: upload.value,
-      captureScreenshot,
+      inputActions: actions.value,
+      conversation: drafts.value,
+      captureScreenshot: async () => new Blob(['png'], { type: 'image/png' }),
     })
     expect(result).toEqual({ ok: true })
-    const [content] = fakeSession.prompt.mock.calls[0] as [
-      Array<{ type: string; receiptId?: string; text?: string }>,
-    ]
-    expect(content).toHaveLength(3)
-    expect(content[0]).toEqual({ type: 'file', receiptId: 'receipt-1' })
-    expect(content[1]).toEqual({ type: 'file', receiptId: 'recording-receipt-1' })
-    expect(content[2]?.type).toBe('text')
-    expect(content[2]?.text).toContain('Screenshot: attached for the current page')
-    expect(content[2]?.text).toContain('Recording: screen recording of the current page attached (0:02, video/webm, 10 B).')
+    const files = drafts.createDrafts.mock.calls[0]?.[1] as readonly File[]
+    expect(files.map((file) => file.name)).toEqual(['browser-annotator.png', 'browser-recording.webm'])
+    expect(actions.addAttachments).toHaveBeenCalledWith(['draft-1', 'draft-2'])
+    const [text] = actions.insertQuote.mock.calls[0] as [string]
+    expect(text).toContain('Screenshot: attached for the current page')
+    expect(text).toContain('Recording: screen recording of the current page attached (0:02, video/webm, 10 B).')
   })
 
-  it('keeps media on a recording upload failure and does not prompt', async () => {
-    const fakeSession = session({ ok: true })
-    const upload = fileUpload()
-    upload.upload.mockResolvedValueOnce({ ok: false })
-    const result = await sendToSession({
+  it('releases drafts without inserting text when the composer refuses attachments', async () => {
+    const actions = inputActions({ addAttachments: false })
+    const drafts = conversation()
+    const result = await stageFeedbackInComposer({
       ...base,
-      items: [],
-      instruction: 'Watch this.',
-      includeScreenshot: false,
-      recording: {
-        blob: new Blob(['webm-bytes'], { type: 'video/webm' }),
-        durationMs: 1000,
-        mimeType: 'video/webm',
-      },
-      session: fakeSession.value,
-      fileUpload: upload.value,
+      includeScreenshot: true,
+      inputActions: actions.value,
+      conversation: drafts.value,
+      captureScreenshot: async () => new Blob(['png'], { type: 'image/png' }),
     })
-    expect(result).toEqual({ ok: false, reason: 'recording-upload-failed' })
-    expect(upload.upload).toHaveBeenCalledTimes(1)
-    expect(fakeSession.prompt).not.toHaveBeenCalled()
+    expect(result).toEqual({ ok: false, reason: 'attachment-rejected' })
+    expect(drafts.releaseDraftAttachments).toHaveBeenCalledTimes(1)
+    expect(drafts.releaseDraftAttachments.mock.calls[0]?.[0]).toEqual([{ id: 'draft-1' }])
+    expect(actions.insertQuote).not.toHaveBeenCalled()
   })
 
-  it('reports recording upload failure when generic file upload is unavailable', async () => {
-    const fakeSession = session({ ok: true })
-    const onlyImages = { uploadImage: vi.fn(async () => ({ ok: true, value: { receiptId: 'receipt-1' } })) }
-    const result = await sendToSession({
+  it('removes just-added attachments when the quote is rejected', async () => {
+    const actions = inputActions({ insertQuote: false })
+    const drafts = conversation()
+    const result = await stageFeedbackInComposer({
       ...base,
-      items: [],
-      instruction: 'Watch this.',
-      includeScreenshot: false,
-      recording: {
-        blob: new Blob(['webm-bytes'], { type: 'video/webm' }),
-        durationMs: 1000,
-        mimeType: 'video/webm',
-      },
-      session: fakeSession.value,
-      fileUpload: onlyImages as unknown as FileUploadService,
+      includeScreenshot: true,
+      inputActions: actions.value,
+      conversation: drafts.value,
+      captureScreenshot: async () => new Blob(['png'], { type: 'image/png' }),
     })
-    expect(result).toEqual({ ok: false, reason: 'recording-upload-failed' })
-    expect(fakeSession.prompt).not.toHaveBeenCalled()
+    expect(result).toEqual({ ok: false, reason: 'insert-rejected' })
+    expect(actions.addAttachments).toHaveBeenCalledWith(['draft-1'])
+    expect(actions.removeAttachment).toHaveBeenCalledWith('draft-1')
+    expect(drafts.releaseDraftAttachments).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports attachment-rejected when draft creation throws', async () => {
+    const actions = inputActions()
+    const drafts = conversation()
+    drafts.createDrafts.mockImplementation(() => {
+      throw new Error('busy')
+    })
+    const result = await stageFeedbackInComposer({
+      ...base,
+      includeScreenshot: true,
+      inputActions: actions.value,
+      conversation: drafts.value,
+      captureScreenshot: async () => new Blob(['png'], { type: 'image/png' }),
+    })
+    expect(result).toEqual({ ok: false, reason: 'attachment-rejected' })
+    expect(actions.insertQuote).not.toHaveBeenCalled()
+  })
+
+  it('never sends a message itself: staging only uses the composer actions', async () => {
+    const actions = inputActions()
+    const drafts = conversation()
+    const result = await stageFeedbackInComposer({
+      ...base,
+      includeScreenshot: false,
+      inputActions: actions.value,
+      conversation: drafts.value,
+    })
+    expect(result).toEqual({ ok: true })
+    expect(Object.keys(actions.value)).toEqual(['insertQuote', 'addAttachments', 'removeAttachment'])
+    expect(actions.addAttachments).not.toHaveBeenCalled()
   })
 })

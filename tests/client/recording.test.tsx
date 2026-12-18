@@ -197,32 +197,24 @@ describe('Screenshot and screen recording options', () => {
 
     fireEvent.click(screen.getByRole('button', { name: SEND_FEEDBACK }))
     await waitFor(() => {
-      expect(harness.sessionPrompt).toHaveBeenCalledTimes(1)
+      expect(harness.inputActions.insertQuote).toHaveBeenCalledTimes(1)
     })
-    expect(harness.fileUpload.upload).toHaveBeenCalledTimes(1)
-    const uploadArgs = harness.fileUpload.upload.mock.calls[0] as [string, Blob, string]
-    expect(uploadArgs[0]).toBe('session-1')
-    expect(uploadArgs[1]).toBeInstanceOf(Blob)
-    expect(uploadArgs[1].type).toBe('video/webm')
-    expect(uploadArgs[2]).toBe('browser-recording.webm')
-    expect(harness.fileUpload.uploadImage).not.toHaveBeenCalled()
+    expect(harness.sessionPrompt).not.toHaveBeenCalled()
     expect(harness.views[0]!.capturePage).not.toHaveBeenCalled()
 
-    const [content] = harness.sessionPrompt.mock.calls[0] as [
-      Array<{ type: string; receiptId?: string; text?: string }>,
-    ]
-    expect(content).toHaveLength(2)
-    expect(content[0]).toEqual({ type: 'file', receiptId: 'recording-receipt-1' })
-    const text = content[1]?.text ?? ''
+    const files = harness.conversation.createDrafts.mock.calls[0]?.[1] as readonly File[]
+    expect(files.map((file) => file.name)).toEqual(['browser-recording.webm'])
+    expect(files[0]!.type).toBe('video/webm')
+    expect(harness.inputActions.addAttachments).toHaveBeenCalledWith(['draft-1'])
+    const text = harness.inputActions.insertQuote.mock.calls[0]?.[0] as string
     expect(text).toContain('Browser feedback context (v1).')
     expect(text).toContain('Recording: screen recording of the current page attached (0:04, video/webm, 10 B).')
     expect(text).toContain('Page: Shop page')
     expect(text).not.toContain('Screenshot: attached')
     await waitFor(() => {
-      screen.getByText('Sent to the session.')
       expect(document.querySelector('[data-recording-ready]')?.getAttribute('data-recording-ready') === 'true').toBe(false)
+      expect(document.querySelector('[data-feedback-open]')?.getAttribute('data-feedback-open')).toBe('false')
     })
-    expect((screen.getByRole('button', { name: CLEAR_ANNOTATIONS }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('stops the active recording and includes it when Send is pressed', async () => {
@@ -239,16 +231,15 @@ describe('Screenshot and screen recording options', () => {
     fireEvent.click(screen.getByRole('button', { name: SEND_FEEDBACK }))
     await waitFor(() => {
       expect(session.stop).toHaveBeenCalledTimes(1)
-      expect(harness.sessionPrompt).toHaveBeenCalledTimes(1)
+      expect(harness.inputActions.insertQuote).toHaveBeenCalledTimes(1)
     })
-    expect(harness.fileUpload.upload).toHaveBeenCalledTimes(1)
-    expect(harness.fileUpload.uploadImage).not.toHaveBeenCalled()
-    const text = (harness.sessionPrompt.mock.calls[0] as [Array<{ text?: string }>])[0][1]?.text ?? ''
+    expect(harness.sessionPrompt).not.toHaveBeenCalled()
+    const text = harness.inputActions.insertQuote.mock.calls[0]?.[0] as string
     expect(text).toContain('Recording: screen recording of the current page attached (0:07, video/webm, 10 B).')
     await waitFor(() => {
-      screen.getByText('Sent to the session.')
       expect(document.querySelector('[data-recording]')?.getAttribute('data-recording') === 'true').toBe(false)
       expect(document.querySelector('[data-recording-ready]')?.getAttribute('data-recording-ready') === 'true').toBe(false)
+      expect(document.querySelector('[data-feedback-open]')?.getAttribute('data-feedback-open')).toBe('false')
     })
   })
 
@@ -286,7 +277,7 @@ describe('Screenshot and screen recording options', () => {
     expect(screen.getByRole('button', { name: RECORD }).getAttribute('aria-pressed')).toBe('false')
   })
 
-  it('keeps the recording for retry when the session rejects the message', async () => {
+  it('keeps the recording for retry when the chat box rejects the quote', async () => {
     const harness = createBrowserHarness()
     const session = fakeRecordingSession()
     startScreenRecording.mockResolvedValue(session)
@@ -300,14 +291,14 @@ describe('Screenshot and screen recording options', () => {
     await waitFor(() => {
       expect(session.stop).toHaveBeenCalledTimes(1)
     })
-    harness.sessionPrompt.mockResolvedValueOnce({ ok: false })
+    harness.inputActions.insertQuote.mockReturnValueOnce(false)
     fireEvent.click(screen.getByRole('button', { name: SEND_FEEDBACK }))
     await waitFor(() => {
-      screen.getByText('The message could not be sent.')
+      screen.getByText('The chat box did not accept the feedback. Try again.')
     })
     expect(document.querySelector('[data-recording-ready]')?.getAttribute('data-recording-ready')).toBe('true')
-    expect(harness.fileUpload.upload).toHaveBeenCalledTimes(1)
-    expect(harness.sessionPrompt).toHaveBeenCalledTimes(1)
+    expect(harness.conversation.releaseDraftAttachments).toHaveBeenCalledTimes(1)
+    expect(harness.sessionPrompt).not.toHaveBeenCalled()
   })
 
   it('clears a staged recording when the page navigates', async () => {

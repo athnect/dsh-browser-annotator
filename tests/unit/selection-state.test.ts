@@ -123,13 +123,14 @@ describe('selection batch', () => {
       meta(3),
     ).batch
     batch = addSelection(batch, raw({ page: { ...raw().page, url: `${pageA}?tab=1` } }), meta(4)).batch
+    batch = setComment(batch, 'sel-1', 'Make it blue')
 
     expect(marksForUrl(batch, pageA)).toEqual([
-      { order: 1, scope: 'element', rect: { x: 10, y: 20, width: 100, height: 40 } },
-      { order: 3, scope: 'region', rect: { x: 200, y: 210, width: 300, height: 120 } },
+      { order: 1, scope: 'element', rect: { x: 10, y: 20, width: 100, height: 40 }, comment: 'Make it blue' },
+      { order: 3, scope: 'region', rect: { x: 200, y: 210, width: 300, height: 120 }, comment: '' },
     ])
     expect(marksForUrl(batch, pageB)).toEqual([
-      { order: 2, scope: 'element', rect: { x: 50, y: 60, width: 70, height: 80 } },
+      { order: 2, scope: 'element', rect: { x: 50, y: 60, width: 70, height: 80 }, comment: '' },
     ])
     expect(marksForUrl(batch, `${pageB}/other`)).toEqual([])
   })

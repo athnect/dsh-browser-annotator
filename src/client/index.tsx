@@ -17,7 +17,7 @@ const plugin: DshClientPlugin = {
     if (!canUseDesktopBridge(globalThis)) return
     const t = ctx.locale.bind(NS)
     ctx.effect(() => ctx.locale.register(NS, 'en', COPY), 'dsh-browser-annotator: dictionary')
-    ctx.inject(['sidebarRight', 'sidebarRightTabs', 'sessions', 'fileUpload'], (deps) => {
+    ctx.inject(['sidebarRight', 'sidebarRightTabs', 'sessions', 'fileUpload', 'conversation'], (deps) => {
       const isTabOpen = (sessionId: string, tabId: string): boolean =>
         deps.sidebarRight.openTabs
           .getSnapshot()
@@ -45,6 +45,7 @@ const plugin: DshClientPlugin = {
               t,
               sessions: deps.sessions,
               fileUpload: deps.fileUpload,
+              conversation: deps.conversation,
               isTabOpen,
               bridge,
             }),

@@ -1,5 +1,4 @@
 import * as React from 'react'
-import { LIMITS } from '../shared/contract'
 import { formatRecordingDuration } from '../shared/format'
 import type { Translate } from './dsh-types'
 
@@ -22,7 +21,6 @@ export interface FeedbackToggleProps {
 export interface FeedbackOverlayProps {
   open: boolean
   tool: FeedbackTool
-  prompt: string
   status: FeedbackStatus | null
   working: boolean
   agentPickActive: boolean
@@ -34,8 +32,6 @@ export interface FeedbackOverlayProps {
   mediaBusy: boolean
   t: Translate
   onTool(tool: FeedbackTool): void
-  onPromptChange(value: string): void
-  onCommitPrompt(): void
   onScreenshot(): void
   onToggleRecording(): void
   onClear(): void
@@ -133,20 +129,6 @@ function IconClose({ size }: IconProps): React.ReactElement {
   )
 }
 
-function IconCheck({ size }: IconProps): React.ReactElement {
-  return (
-    <Svg size={size}>
-      <path
-        d="m4.4 10.4 3.5 3.5 7.7-8"
-        stroke="currentColor"
-        strokeWidth="1.9"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  )
-}
-
 function IconCamera({ size }: IconProps): React.ReactElement {
   return (
     <Svg size={size}>
@@ -234,7 +216,6 @@ export function FeedbackToggle({
 export function FeedbackOverlay({
   open,
   tool,
-  prompt,
   status,
   working,
   agentPickActive,
@@ -246,15 +227,12 @@ export function FeedbackOverlay({
   mediaBusy,
   t,
   onTool,
-  onPromptChange,
-  onCommitPrompt,
   onScreenshot,
   onToggleRecording,
   onClear,
   onSend,
   onClose,
 }: FeedbackOverlayProps): React.ReactElement {
-  const inputRef = React.useRef<HTMLTextAreaElement | null>(null)
   const locked = working || agentPickActive
   const recordLabel = recording ? t('feedback.stopRecording') : t('feedback.record')
   const statusClass =
@@ -264,77 +242,10 @@ export function FeedbackOverlay({
         ? 'dsh-browser-annotator-feedback-status dsh-browser-annotator-feedback-status--success'
         : 'dsh-browser-annotator-feedback-status'
 
-  React.useEffect(() => {
-    if (!open || agentPickActive || working) return
-    inputRef.current?.focus({ preventScroll: true })
-  }, [open, agentPickActive, working])
-
-  React.useLayoutEffect(() => {
-    if (!open) return
-    const input = inputRef.current
-    if (input === null) return
-    input.style.height = 'auto'
-    if (input.scrollHeight === 0) {
-      input.style.height = ''
-      return
-    }
-    const height = Math.min(input.scrollHeight, 160)
-    input.style.height = `${height}px`
-    input.style.overflowY = input.scrollHeight > 160 ? 'auto' : 'hidden'
-  }, [open, prompt, locked])
-
-  const commitPrompt = (): void => {
-    onCommitPrompt()
-    inputRef.current?.blur()
-  }
-
   return (
     <>
       {open ? (
-        <div
-          className="dsh-browser-annotator-feedback"
-          onKeyDown={(event) => {
-            if (event.key !== 'Escape' || working) return
-            event.preventDefault()
-            event.stopPropagation()
-            onClose()
-          }}
-        >
-          <div className="dsh-browser-annotator-feedback-prompt" role="group" aria-label={t('feedback.promptLabel')}>
-            <textarea
-              ref={inputRef}
-              className="dsh-browser-annotator-feedback-prompt__input"
-              rows={1}
-              wrap="soft"
-              value={prompt}
-              maxLength={LIMITS.maxFeedbackPromptLength}
-              aria-label={t('feedback.promptLabel')}
-              placeholder={t('feedback.promptPlaceholder')}
-              autoComplete="off"
-              disabled={locked}
-              onChange={(event) => onPromptChange(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.shiftKey) {
-                  event.preventDefault()
-                  if (!locked && prompt.trim() !== '') commitPrompt()
-                } else if (event.key === 'Escape') {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  if (!working) onClose()
-                }
-              }}
-            />
-            <button
-              type="button"
-              className="dsh-browser-annotator-feedback-prompt__save"
-              aria-label={t('feedback.savePrompt')}
-              title={t('feedback.savePrompt')}
-              disabled={locked || prompt.trim() === ''}
-              onClick={commitPrompt}
-            >
-              <IconCheck size={17} />
-            </button>
-          </div>
+        <div className="dsh-browser-annotator-feedback">
           {recording ? (
             <div
               className="dsh-browser-annotator-feedback-recording"

@@ -38,8 +38,8 @@ import { clickInputEvents, hasNativeInput, keyDownUpEvents } from './native-inpu
 import { FeedbackOverlay, FeedbackToggle, type FeedbackStatus, type FeedbackTool } from './FeedbackOverlay'
 import {
   blobFromPngDataUrl,
-  sendToSession,
-  type SendFailure,
+  stageFeedbackInComposer,
+  type StageFailure,
 } from './delivery'
 import {
   MAX_RECORDING_MS,
@@ -114,6 +114,9 @@ const AGENT_SET_MARKS = (marks: readonly SelectionMark[]): string =>
   `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];if(api&&typeof api.setMarks==='function')api.setMarks(${JSON.stringify(marks)});return true})()`
 const AGENT_CLEAR_VISUAL = `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];if(api&&typeof api.clearVisual==='function')api.clearVisual();return true})()`
 const AGENT_VISUAL_COUNT = `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];return api&&typeof api.visualCount==='function'?api.visualCount():0})()`
+const AGENT_COMMIT_COMMENT = `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];if(api&&typeof api.commitCommentEdit==='function')api.commitCommentEdit();return true})()`
+const AGENT_SET_FEEDBACK_OPEN = (open: boolean): string =>
+  `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];if(api&&typeof api.setFeedbackOpen==='function')api.setFeedbackOpen(${JSON.stringify(open)});return true})()`
 const AGENT_RUN = (commandJson: string): string =>
   `(function(){var api=window[${JSON.stringify(AGENT_GLOBAL)}];return api&&typeof api.run==='function'?api.run(${JSON.stringify(commandJson)}):JSON.stringify({ok:false,error:{code:'agent-unavailable',message:'The page agent is not available.'}})})()`
 const AGENT_INJECT = `${agentSource}\n;${AGENT_PROBE}`
@@ -216,18 +219,18 @@ function createSelectionId(): string {
   return `selection-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 }
 
-function sendFailureText(reason: SendFailure, t: Translate): string {
+function sendFailureText(reason: StageFailure, t: Translate): string {
   if (reason === 'empty') return t('send.empty')
   if (reason === 'context-too-large') return t('send.tooLarge')
-  if (reason === 'session-unavailable') return t('send.sessionUnavailable')
   if (reason === 'capture-failed') return t('send.captureFailed')
-  if (reason === 'upload-failed') return t('send.uploadFailed')
-  if (reason === 'recording-upload-failed') return t('send.recordingUploadFailed')
+  if (reason === 'composer-unavailable') return t('send.composerUnavailable')
+  if (reason === 'attachment-rejected') return t('send.attachmentRejected')
+  if (reason === 'insert-rejected') return t('send.insertRejected')
   return t('send.sendFailed')
 }
 
 export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement {
-  const { sessionId, useTabInfo, useWorkspaces, t, sessions, fileUpload } = props
+  const { sessionId, useTabInfo, useWorkspaces, t, sessions, inputActions, conversation } = props
   const { tab } = useTabInfo()
   const appOrigin = window.location.origin
 
@@ -258,7 +261,6 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
   const [feedbackOpen, setFeedbackOpen] = React.useState(false)
   const [feedbackTool, setFeedbackTool] = React.useState<FeedbackTool>('pointer')
   const [pageTool, setPageTool] = React.useState<AgentTool | null>(null)
-  const [feedbackPrompt, setFeedbackPrompt] = React.useState('')
   const [status, setStatus] = React.useState<FeedbackStatus | null>(null)
   const [visualCount, setVisualCount] = React.useState(0)
   const [screenshotClip, setScreenshotClip] = React.useState<Blob | null>(null)
@@ -286,7 +288,6 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
   const pageToolRef = React.useRef<AgentTool | null>(pageTool)
   const feedbackOpenRef = React.useRef(feedbackOpen)
   const feedbackToolRef = React.useRef<FeedbackTool>(feedbackTool)
-  const feedbackPromptRef = React.useRef(feedbackPrompt)
   const visualCountRef = React.useRef(visualCount)
   const screenshotClipRef = React.useRef<Blob | null>(screenshotClip)
   const recordingClipRef = React.useRef<ScreenRecordingClip | null>(recordingClip)
@@ -317,7 +318,6 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
   pageToolRef.current = pageTool
   feedbackOpenRef.current = feedbackOpen
   feedbackToolRef.current = feedbackTool
-  feedbackPromptRef.current = feedbackPrompt
   visualCountRef.current = visualCount
   screenshotClipRef.current = screenshotClip
   recordingClipRef.current = recordingClip
@@ -397,6 +397,12 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     setRecordingClip(null)
     setRecordingElapsedMs(0)
   }, [cancelRecording])
+
+  const clearPendingSelections = React.useCallback((): void => {
+    const next = clearBatch(batchRef.current)
+    batchRef.current = next
+    setBatch(next)
+  }, [])
 
   const openFeedback = React.useCallback((): void => {
     if (!canAnnotateNow()) return
@@ -1300,7 +1306,8 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
   }, [tab.visible, closeFeedback])
 
   React.useEffect(() => {
-    if (pageTool === null || tab.visible === false) return undefined
+    if (tab.visible === false) return undefined
+    if (pageTool === null && !feedbackOpen) return undefined
     let stopped = false
     let running = false
     const timer = window.setInterval(() => {
@@ -1316,7 +1323,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       stopped = true
       window.clearInterval(timer)
     }
-  }, [pageTool, tab.visible, applyVisualCount])
+  }, [pageTool, tab.visible, feedbackOpen, applyVisualCount])
 
   const marksSignature = batch.items
     .map((item) =>
@@ -1324,6 +1331,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
         item.id,
         item.order,
         item.scope,
+        item.comment,
         item.documentRect.x,
         item.documentRect.y,
         item.documentRect.width,
@@ -1334,7 +1342,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     .join('|')
   const marks = React.useMemo(
     () => marksForUrl(batch, currentUrl),
-    // Comments do not change pins; only the mark geometry and page do.
+    // Comments travel with the mark geometry so the page can show saved comment chips.
     [marksSignature, currentUrl],
   )
 
@@ -1345,6 +1353,13 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     void runAgentCommand(view, AGENT_SET_MARKS(marks))
   }, [marks, agentReady, guest])
 
+  React.useEffect(() => {
+    if (!agentReady || guest !== 'ready') return
+    const view = webviewRef.current
+    if (view === null) return
+    void runAgentCommand(view, AGENT_SET_FEEDBACK_OPEN(feedbackOpen))
+  }, [feedbackOpen, agentReady, guest])
+
   const processAgentDrain = (raw: unknown): void => {
     const parsed = parseAgentDrain(raw)
     if (parsed.dropped > 0) {
@@ -1353,6 +1368,15 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     for (const event of parsed.events) {
       if (event.type === 'visual') {
         applyVisualCount(event.count)
+      } else if (event.type === 'comment') {
+        const target = batchRef.current.items.find((item) => item.order === event.order)
+        if (target !== undefined) {
+          const next = changeComment(batchRef.current, target.id, event.comment)
+          if (next !== batchRef.current) {
+            batchRef.current = next
+            setBatch(next)
+          }
+        }
       } else if (event.type === 'pick') {
         const activeInteractive = interactiveRef.current
         if (activeInteractive !== null) {
@@ -1391,6 +1415,7 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
           feedbackOpenRef.current = false
           setFeedbackOpen(false)
           setStatus(null)
+          clearPendingSelections()
         }
       } else if (event.type === 'error') {
         if (interactiveRef.current !== null) {
@@ -1440,8 +1465,12 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
 
   const toggleFeedback = (): void => {
     if (working) return
-    if (feedbackOpenRef.current) closeFeedback()
-    else openFeedback()
+    if (feedbackOpenRef.current) {
+      closeFeedback()
+      clearPendingSelections()
+    } else {
+      openFeedback()
+    }
   }
 
   const selectFeedbackTool = (tool: FeedbackTool): void => {
@@ -1456,17 +1485,6 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
     } else {
       applyPageTool(tool === 'pointer' ? 'element' : tool)
     }
-  }
-
-  const handlePromptChange = (value: string): void => {
-    const bounded = value.slice(0, LIMITS.maxFeedbackPromptLength)
-    feedbackPromptRef.current = bounded
-    setFeedbackPrompt(bounded)
-  }
-
-  const handleCommitPrompt = (): void => {
-    if (feedbackPromptRef.current.trim() === '') return
-    setStatus({ text: tRef.current('feedback.promptSaved'), tone: 'info' })
   }
 
   const handleCaptureScreenshot = async (): Promise<void> => {
@@ -1609,7 +1627,20 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
   const handleCloseFeedback = (): void => {
     if (working) return
     closeFeedback()
+    clearPendingSelections()
   }
+
+  React.useEffect(() => {
+    if (!feedbackOpen) return undefined
+    const onEscape = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || working) return
+      event.preventDefault()
+      event.stopPropagation()
+      handleCloseFeedback()
+    }
+    window.addEventListener('keydown', onEscape)
+    return () => window.removeEventListener('keydown', onEscape)
+  }, [feedbackOpen, working])
 
   const handleSendFeedback = async (): Promise<void> => {
     if (working || mediaBusyRef.current) return
@@ -1632,8 +1663,8 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       const view = webviewRef.current
       let pageUrl = currentUrlRef.current
       let pageTitleNow = pageTitleRef.current
-      const instruction = feedbackPromptRef.current.trim()
       if (view !== null && agentReadyRef.current) {
+        await runAgentCommand(view, AGENT_COMMIT_COMMENT)
         await drainAgentQueue(view)
         pageUrl = currentUrlRef.current
         pageTitleNow = pageTitleRef.current
@@ -1645,7 +1676,6 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
       const screenshotNow = screenshotClipRef.current
       const recordingNow = recordingClipRef.current
       if (
-        instruction === '' &&
         items.length === 0 &&
         marks === 0 &&
         screenshotNow === null &&
@@ -1662,15 +1692,21 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
         await runAgentCommand(view, AGENT_SET_MARKS(marksForUrl(batchRef.current, pageUrl)))
         await delay(70)
       }
-      const result = await sendToSession({
+      const boundSession = sessions.binding(sessionId)?.session
+      const snapshot =
+        boundSession !== undefined && typeof boundSession.getSnapshot === 'function'
+          ? boundSession.getSnapshot()
+          : undefined
+      const uploadImages = snapshot === undefined ? true : snapshot.subagent === null
+      const result = await stageFeedbackInComposer({
         items,
         currentPageUrl: pageUrl,
         pageTitle: pageTitleNow,
-        instruction,
         visualAnnotationCount: marks,
         sessionId,
-        session: sessions.binding(sessionId)?.session,
-        fileUpload,
+        inputActions,
+        conversation,
+        uploadImages,
         includeScreenshot: needsScreenshot,
         explicitScreenshot,
         captureScreenshot: needsScreenshot
@@ -1691,21 +1727,18 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
                 durationMs: recordingNow.durationMs,
                 mimeType: recordingNow.mimeType,
               },
-        signal: tab.signal,
       })
       if (result.ok) {
         const next = clearBatch(batchRef.current)
         batchRef.current = next
         setBatch(next)
-        feedbackPromptRef.current = ''
-        setFeedbackPrompt('')
         applyVisualCount(0)
         clearMedia()
         if (view !== null && agentReadyRef.current) {
           await runAgentCommand(view, AGENT_CLEAR_VISUAL)
           await runAgentCommand(view, AGENT_SET_MARKS([]))
         }
-        setStatus({ text: tRef.current('send.sent'), tone: 'success' })
+        closeFeedback()
       } else {
         setStatus({ text: sendFailureText(result.reason, tRef.current), tone: 'error' })
       }
@@ -1991,7 +2024,6 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
         <FeedbackOverlay
           open={feedbackOpen}
           tool={feedbackTool}
-          prompt={feedbackPrompt}
           status={status}
           working={working}
           agentPickActive={agentPickActive}
@@ -2003,8 +2035,6 @@ export function BrowserAnnotatorBody(props: BrowserTabProps): React.ReactElement
           mediaBusy={mediaBusy}
           t={t}
           onTool={selectFeedbackTool}
-          onPromptChange={handlePromptChange}
-          onCommitPrompt={handleCommitPrompt}
           onScreenshot={() => {
             void handleCaptureScreenshot()
           }}

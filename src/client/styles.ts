@@ -393,7 +393,6 @@ export const STYLES = `
 }
 
 .dsh-browser-annotator-feedback-toggle:focus-visible,
-.dsh-browser-annotator-feedback-prompt__save:focus-visible,
 .dsh-browser-annotator-feedback-tool:focus-visible,
 .dsh-browser-annotator-feedback-recording__stop:focus-visible,
 .dsh-browser-annotator-feedback-send:focus-visible {
@@ -406,84 +405,6 @@ export const STYLES = `
   inset: 0;
   z-index: 15;
   pointer-events: none;
-}
-
-.dsh-browser-annotator-feedback-prompt {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  right: 10px;
-  max-width: 480px;
-  min-height: 46px;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 6px 4px 14px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 16px;
-  background: rgba(17, 24, 39, 0.94);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
-  backdrop-filter: blur(8px);
-  pointer-events: auto;
-  transition: border-color 120ms ease, box-shadow 120ms ease;
-}
-
-.dsh-browser-annotator-feedback-prompt:focus-within {
-  border-color: #60a5fa;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28), 0 0 0 2px rgba(96, 165, 250, 0.25);
-}
-
-.dsh-browser-annotator-feedback-prompt__input {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 36px;
-  max-height: 160px;
-  margin: 0;
-  padding: 8px 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: #f9fafb;
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.35;
-  resize: none;
-  overflow-y: hidden;
-  overflow-wrap: anywhere;
-  display: block;
-}
-
-.dsh-browser-annotator-feedback-prompt__input::placeholder {
-  color: #a3adbd;
-  opacity: 1;
-}
-
-.dsh-browser-annotator-feedback-prompt__input:disabled {
-  color: #9ca3af;
-}
-
-.dsh-browser-annotator-feedback-prompt__save {
-  flex: none;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: #f9fafb;
-  cursor: pointer;
-}
-
-.dsh-browser-annotator-feedback-prompt__save:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.12);
-}
-
-.dsh-browser-annotator-feedback-prompt__save:disabled {
-  opacity: 0.32;
-  cursor: default;
 }
 
 .dsh-browser-annotator-feedback-status {

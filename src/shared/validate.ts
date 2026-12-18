@@ -232,6 +232,13 @@ function parsePageEvent(value: unknown): PageEvent | null {
     return { v: 1, type: 'visual', count: value.count }
   }
 
+  if (value.type === 'comment') {
+    if (!hasShape(value, { required: ['v', 'type', 'order', 'comment'] })) return null
+    if (typeof value.order !== 'number' || !Number.isInteger(value.order) || value.order < 0) return null
+    if (!isText(value.comment, LIMITS.maxCommentLength, true)) return null
+    return { v: 1, type: 'comment', order: value.order, comment: value.comment }
+  }
+
   if (value.type === 'pick') {
     if (!hasShape(value, { required: ['v', 'type', 'selection'] })) return null
     const parsed = parseRawSelection(value.selection)

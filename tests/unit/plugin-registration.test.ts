@@ -44,6 +44,7 @@ function fakeContext() {
   }
   const sessions = { marker: 'sessions' }
   const fileUpload = { marker: 'fileUpload' }
+  const conversation = { marker: 'conversation' }
   const slots = {
     inject(name: string, callback: () => unknown) {
       calls.slotInjections.push(name)
@@ -96,12 +97,13 @@ function fakeContext() {
     sidebarRight,
     sessions,
     fileUpload,
+    conversation,
     inject(names: string[], callback: (ctx: unknown) => void) {
       calls.injections.push(names)
       callback(deps)
     },
   }
-  return { ctx: deps as unknown as Record<string, any>, calls, sessions, fileUpload }
+  return { ctx: deps as unknown as Record<string, any>, calls, sessions, fileUpload, conversation }
 }
 
 describe('client plugin registration', () => {
@@ -130,7 +132,7 @@ describe('client plugin registration', () => {
     expect((fake.calls.locale[0].dict as Record<string, string>)['legacy.title']).toBe('Annotator (legacy)')
 
     expect(fake.calls.injections).toEqual([
-      ['sidebarRight', 'sidebarRightTabs', 'sessions', 'fileUpload'],
+      ['sidebarRight', 'sidebarRightTabs', 'sessions', 'fileUpload', 'conversation'],
     ])
     expect(fake.calls.tabs).toHaveLength(1)
     const tab = fake.calls.tabs[0]
@@ -164,6 +166,7 @@ describe('client plugin registration', () => {
     expect(injected.t('browser.title')).toBe('Browser')
     expect(injected.sessions).toBe(fake.sessions)
     expect(injected.fileUpload).toBe(fake.fileUpload)
+    expect(injected.conversation).toBe(fake.conversation)
     expect(injected.isTabOpen('session-1', 'tab-1')).toBe(true)
     expect(injected.isTabOpen('session-1', 'tab-2')).toBe(false)
 
