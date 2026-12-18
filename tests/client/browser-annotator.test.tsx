@@ -28,7 +28,6 @@ const TEXT_TOOL = 'Text'
 const POINTER_TOOL = 'Select elements or drag a region'
 const CLEAR_ANNOTATIONS = 'Clear annotations and attachments'
 const SEND_FEEDBACK = 'Send feedback'
-const PROMPT_LABEL = 'Tell the agent what to change'
 const CAPTURE_SCREENSHOT = 'Capture screenshot'
 
 function toolCommand(
@@ -81,12 +80,15 @@ function toggleButton(): HTMLButtonElement {
   return screen.getByRole('button', { name: new RegExp(`^(${ANNOTATE}|${CLOSE_MODE})$`) }) as HTMLButtonElement
 }
 
-function promptInput(): HTMLTextAreaElement {
-  return screen.getByRole('textbox', { name: PROMPT_LABEL }) as HTMLTextAreaElement
-}
-
 function sendButton(): HTMLButtonElement {
   return screen.getByRole('button', { name: SEND_FEEDBACK }) as HTMLButtonElement
+}
+
+function insertedQuote(harness: BrowserHarness): { text: string; summary: unknown } {
+  const calls = harness.inputActions.insertQuote.mock.calls
+  const call = calls[calls.length - 1]
+  if (call === undefined) throw new Error('no composer quote inserted')
+  return { text: call[0] as string, summary: call[1] }
 }
 
 function toolButton(name: string): HTMLButtonElement {
@@ -157,31 +159,28 @@ describe('Browser annotation runtime', () => {
     expect(bar.contains(toggleButton())).toBe(true)
   })
 
-  it('grows the prompt textarea with the instruction and caps its height', async () => {
+  it('mirrors a page comment event into the pending selection and back into its marks', async () => {
     const harness = createBrowserHarness()
     await startReadyTab(harness)
-    await openFeedback(harness)
-    const input = promptInput()
-    expect(input.tagName).toBe('TEXTAREA')
-    expect(input.rows).toBe(1)
-    let scrollHeight = 88
-    Object.defineProperty(input, 'scrollHeight', {
-      configurable: true,
-      get: () => scrollHeight,
+    const view = harness.views[0]!
+    await selectViaUi(harness)
+    await waitFor(() => {
+      if (view.setMarksCalls === 0) throw new Error('waiting for selection marks')
     })
 
-    fireEvent.change(input, { target: { value: 'Please make this section a little wider.' } })
-    await waitFor(() => {
-      expect(input.style.height).toBe('88px')
+    act(() => {
+      view.queue.push({ v: 1, type: 'comment', order: 1, comment: 'Make it blue' })
     })
-    expect(input.style.overflowY).toBe('hidden')
-
-    scrollHeight = 240
-    fireEvent.change(input, { target: { value: 'A very long instruction '.repeat(12) } })
-    await waitFor(() => {
-      expect(input.style.height).toBe('160px')
-    })
-    expect(input.style.overflowY).toBe('auto')
+    await waitFor(
+      () => {
+        const calls = view.executeJavaScript.mock.calls.map((call) => String(call[0]))
+        if (!calls.some((code) => code.includes('api.setMarks(') && code.includes('"comment":"Make it blue"'))) {
+          throw new Error('waiting for the comment mark')
+        }
+      },
+      { timeout: 3000 },
+    )
+    expect(rootAttribute('data-selection-count')).toBe('1')
   })
 
   it('opens the floating feedback UI from the URL-bar toggle and closes it again', async () => {
@@ -195,7 +194,7 @@ describe('Browser annotation runtime', () => {
     expect(toggleButton().getAttribute('aria-pressed')).toBe('true')
     expect(toggleButton().getAttribute('aria-label')).toBe(CLOSE_MODE)
     expect(screen.getByRole('toolbar', { name: 'Annotation tools' })).toBeTruthy()
-    expect(promptInput().placeholder).toBe(PROMPT_LABEL)
+    expect(document.querySelector('.dsh-browser-annotator-feedback textarea')).toBeNull()
     expect(toolButton(POINTER_TOOL).getAttribute('aria-pressed')).toBe('true')
     expect(toolButton(DRAW).getAttribute('aria-pressed')).toBe('false')
 
@@ -238,95 +237,105 @@ describe('Browser annotation runtime', () => {
     expect(rootAttribute('data-feedback-open')).toBe('true')
   })
 
-  it('saves the change instruction with the prompt checkmark and clears it after sending', async () => {
+  it('stages the selection feedback in the chat composer instead of sending it', async () => {
     const harness = createBrowserHarness()
     await startReadyTab(harness)
-    await openFeedback(harness)
-    expect(promptInput().maxLength).toBe(2000)
-    expect((screen.getByRole('button', { name: 'Save instruction' }) as HTMLButtonElement).disabled).toBe(true)
-
-    fireEvent.change(promptInput(), { target: { value: 'Make the primary button wider' } })
-    const save = screen.getByRole('button', { name: 'Save instruction' }) as HTMLButtonElement
-    expect(save.disabled).toBe(false)
-    fireEvent.click(save)
-    await waitFor(() => {
-      screen.getByText('Instruction saved. Press Send when you are ready.')
+    const view = harness.views[0]!
+    await selectViaUi(harness)
+    act(() => {
+      view.queue.push({ v: 1, type: 'comment', order: 1, comment: 'Align this card with the summary.' })
     })
-    expect(promptInput().value).toBe('Make the primary button wider')
+    await waitFor(
+      () => {
+        const calls = view.executeJavaScript.mock.calls.map((call) => String(call[0]))
+        if (!calls.some((code) => code.includes('"comment":"Align this card with the summary."'))) {
+          throw new Error('waiting for the comment mark')
+        }
+      },
+      { timeout: 3000 },
+    )
 
     fireEvent.click(sendButton())
     await waitFor(() => {
-      expect(harness.sessionPrompt).toHaveBeenCalledTimes(1)
+      expect(harness.inputActions.insertQuote).toHaveBeenCalledTimes(1)
     })
-    expect(harness.fileUpload.uploadImage).not.toHaveBeenCalled()
-    expect(harness.sessionPrompt.mock.calls[0]?.[0]).toEqual([
-      { type: 'text', text: 'Make the primary button wider' },
-    ])
+    expect(harness.sessionPrompt).not.toHaveBeenCalled()
+    const { text, summary } = insertedQuote(harness)
+    expect(text).toContain('Browser selection context (v1).')
+    expect(text).toContain('1. Element selection')
+    expect(text).toContain('Label: button "Place order"')
+    expect(text).toContain('User comment: "Align this card with the summary."')
+    expect(summary).toMatchObject({ label: 'Page selection', body: '1 item' })
+    expect(harness.conversation.createDrafts).toHaveBeenCalledTimes(1)
+    const files = harness.conversation.createDrafts.mock.calls[0]?.[1] as readonly File[]
+    expect(files.map((file) => file.name)).toEqual(['browser-annotator.png'])
+    expect(harness.inputActions.addAttachments).toHaveBeenCalledWith(['draft-1'])
     await waitFor(() => {
-      expect(promptInput().value).toBe('')
-      screen.getByText('Sent to the session.')
+      expect(rootAttribute('data-selection-count')).toBe('0')
+      expect(rootAttribute('data-feedback-open')).toBe('false')
     })
+    expect(view.armed).toBeNull()
   })
 
-  it('sends pointer selections with a screenshot and clears the batch only after success', async () => {
+  it('keeps the batch and removes staged drafts when the chat box refuses the quote', async () => {
     const harness = createBrowserHarness()
     await startReadyTab(harness)
     await selectViaUi(harness)
-    fireEvent.change(promptInput(), { target: { value: 'Align this card with the summary.' } })
+    harness.inputActions.insertQuote.mockReturnValueOnce(false)
 
     fireEvent.click(sendButton())
     await waitFor(() => {
-      expect(harness.sessionPrompt).toHaveBeenCalledTimes(1)
+      screen.getByText('The chat box did not accept the feedback. Try again.')
     })
-    const [content, mode, signal] = harness.sessionPrompt.mock.calls[0] as [
-      Array<{ type: string; receiptId?: string; text?: string }>,
-      string,
-      AbortSignal | undefined,
-    ]
-    expect(mode).toBe('queue')
-    expect(signal).toBe(harness.tab.signal)
-    expect(harness.fileUpload.uploadImage).toHaveBeenCalledTimes(1)
-    expect(content[0]).toEqual({ type: 'file', receiptId: 'receipt-1' })
-    const text = content[1]?.text ?? ''
-    expect(text).toContain('Browser feedback context (v1).')
-    expect(text).toContain('User instruction:\nAlign this card with the summary.')
-    expect(text).toContain('1. Element selection')
-    expect(text).toContain('Label: button "Place order"')
-    expect(text).toContain('User comment: (none)')
-    await waitFor(() => {
-      expect(rootAttribute('data-selection-count')).toBe('0')
-      screen.getByText('Sent to the session.')
-    })
+    expect(rootAttribute('data-selection-count')).toBe('1')
     expect(rootAttribute('data-feedback-open')).toBe('true')
     expect(harness.views[0]!.armed).toBe('element')
+    expect(harness.sessionPrompt).not.toHaveBeenCalled()
+    expect(harness.inputActions.addAttachments).toHaveBeenCalledWith(['draft-1'])
+    expect(harness.inputActions.removeAttachment).toHaveBeenCalledWith('draft-1')
+    expect(harness.conversation.releaseDraftAttachments).toHaveBeenCalledTimes(1)
   })
 
-  it('drains a just-clicked selection before sending when Send is pressed immediately', async () => {
+  it('drains a just-clicked selection before staging when Send is pressed immediately', async () => {
     const harness = createBrowserHarness()
     await startReadyTab(harness)
     const view = harness.views[0]!
     await openFeedback(harness)
     view.queue.push(makePickEvent({ label: 'img "Sailing"' }))
-    fireEvent.change(promptInput(), { target: { value: 'Testing it' } })
     fireEvent.click(sendButton())
     await waitFor(() => {
-      expect(harness.sessionPrompt).toHaveBeenCalledTimes(1)
+      expect(harness.inputActions.insertQuote).toHaveBeenCalledTimes(1)
     })
-    const [content] = harness.sessionPrompt.mock.calls[0] as [
-      Array<{ type: string; receiptId?: string; text?: string }>,
-    ]
-    expect(content).toHaveLength(2)
-    expect(content[0]).toEqual({ type: 'file', receiptId: 'receipt-1' })
-    const text = content[1]?.text ?? ''
-    expect(text).toContain('User instruction:\nTesting it')
+    expect(harness.sessionPrompt).not.toHaveBeenCalled()
+    const { text } = insertedQuote(harness)
     expect(text).toContain('1. Element selection')
     expect(text).toContain('Label: img "Sailing"')
+    expect(harness.inputActions.addAttachments).toHaveBeenCalledWith(['draft-1'])
     await waitFor(() => {
       expect(rootAttribute('data-selection-count')).toBe('0')
+      expect(rootAttribute('data-feedback-open')).toBe('false')
     })
   })
 
-  it('sends drawn annotations with the instruction and screenshot, then clears them', async () => {
+  it('commits an open page comment edit before building the staged feedback', async () => {
+    const harness = createBrowserHarness()
+    await startReadyTab(harness)
+    const view = harness.views[0]!
+    await selectViaUi(harness)
+    view.pendingComment = { order: 1, comment: 'Commit me before staging' }
+
+    fireEvent.click(sendButton())
+    await waitFor(() => {
+      expect(harness.inputActions.insertQuote).toHaveBeenCalledTimes(1)
+    })
+    const { text } = insertedQuote(harness)
+    expect(text).toContain('User comment: "Commit me before staging"')
+    expect(
+      view.executeJavaScript.mock.calls.some((call) => String(call[0]).includes('api.commitCommentEdit')),
+    ).toBe(true)
+  })
+
+  it('stages drawn annotations with a screenshot, then clears them', async () => {
     const harness = createBrowserHarness()
     await startReadyTab(harness)
     const view = harness.views[0]!
@@ -335,34 +344,28 @@ describe('Browser annotation runtime', () => {
       view.emitVisual(2)
     })
     await waitForCounts(0, 2)
-    fireEvent.change(promptInput(), { target: { value: 'Match the spacing in the highlighted areas.' } })
 
     fireEvent.click(sendButton())
     await waitFor(() => {
-      expect(harness.sessionPrompt).toHaveBeenCalledTimes(1)
+      expect(harness.inputActions.insertQuote).toHaveBeenCalledTimes(1)
     })
+    expect(harness.sessionPrompt).not.toHaveBeenCalled()
     expect(view.capturePage).toHaveBeenCalledTimes(1)
-    expect(harness.fileUpload.uploadImage).toHaveBeenCalledTimes(1)
-    const [content] = harness.sessionPrompt.mock.calls[0] as [
-      Array<{ type: string; receiptId?: string; text?: string }>,
-    ]
-    expect(content[0]).toEqual({ type: 'file', receiptId: 'receipt-1' })
-    const text = content[1]?.text ?? ''
+    const { text, summary } = insertedQuote(harness)
+    expect(summary).toBeUndefined()
     expect(text).toContain('Browser feedback context (v1).')
-    expect(text).toContain('User instruction:\nMatch the spacing in the highlighted areas.')
     expect(text).toContain('Visual annotations: 2 marks are drawn on the attached screenshot.')
     expect(text).toContain('Page: Shop page')
     expect(text).toContain(`URL: ${INITIAL_URL}`)
     await waitFor(() => {
       expect(rootAttribute('data-visual-count')).toBe('0')
       expect(view.visualClearCalls).toBeGreaterThan(0)
-      screen.getByText('Sent to the session.')
+      expect(rootAttribute('data-feedback-open')).toBe('false')
     })
-    expect(view.armed).toBe('element')
-    expect(promptInput().value).toBe('')
+    expect(view.armed).toBeNull()
   })
 
-  it('keeps annotations and the prompt when screenshot capture fails', async () => {
+  it('keeps annotations when screenshot capture fails', async () => {
     const harness = createBrowserHarness()
     await startReadyTab(harness)
     const view = harness.views[0]!
@@ -371,7 +374,6 @@ describe('Browser annotation runtime', () => {
       view.emitVisual(1)
     })
     await waitForCounts(0, 1)
-    fireEvent.change(promptInput(), { target: { value: 'Keep this feedback.' } })
     view.captureFails = true
 
     fireEvent.click(sendButton())
@@ -379,25 +381,29 @@ describe('Browser annotation runtime', () => {
       screen.getByText('The screenshot could not be captured.')
     })
     expect(harness.sessionPrompt).not.toHaveBeenCalled()
-    expect(harness.fileUpload.uploadImage).not.toHaveBeenCalled()
+    expect(harness.inputActions.insertQuote).not.toHaveBeenCalled()
+    expect(harness.conversation.createDrafts).not.toHaveBeenCalled()
     expect(rootAttribute('data-visual-count')).toBe('1')
-    expect(promptInput().value).toBe('Keep this feedback.')
     expect(rootAttribute('data-feedback-open')).toBe('true')
     expect(view.armed).toBe('element')
   })
 
-  it('keeps the instruction when the session rejects the message', async () => {
-    const harness = createBrowserHarness()
+  it('keeps annotations when the chat box refuses the attachments', async () => {
+    const harness = createBrowserHarness({ addAttachmentsResult: false })
     await startReadyTab(harness)
     await openFeedback(harness)
-    harness.sessionPrompt.mockResolvedValueOnce({ ok: false })
-    fireEvent.change(promptInput(), { target: { value: 'Try again.' } })
+    act(() => {
+      harness.views[0]!.emitVisual(1)
+    })
+    await waitForCounts(0, 1)
     fireEvent.click(sendButton())
     await waitFor(() => {
-      screen.getByText('The message could not be sent.')
+      screen.getByText('The attachments could not be added to the chat box.')
     })
-    expect(promptInput().value).toBe('Try again.')
+    expect(rootAttribute('data-visual-count')).toBe('1')
     expect(rootAttribute('data-feedback-open')).toBe('true')
+    expect(harness.inputActions.insertQuote).not.toHaveBeenCalled()
+    expect(harness.conversation.releaseDraftAttachments).toHaveBeenCalledTimes(1)
   })
 
   it('reports empty feedback without prompting or uploading', async () => {
@@ -406,13 +412,14 @@ describe('Browser annotation runtime', () => {
     await openFeedback(harness)
     fireEvent.click(sendButton())
     await waitFor(() => {
-      screen.getByText('Add an annotation, capture a screenshot or recording, or tell the agent what to change first.')
+      screen.getByText('Select an element, draw an annotation, or capture a screenshot or recording first.')
     })
     expect(harness.sessionPrompt).not.toHaveBeenCalled()
-    expect(harness.fileUpload.uploadImage).not.toHaveBeenCalled()
+    expect(harness.inputActions.insertQuote).not.toHaveBeenCalled()
+    expect(harness.conversation.createDrafts).not.toHaveBeenCalled()
   })
 
-  it('captures a screenshot without annotations and sends it as feedback', async () => {
+  it('captures a screenshot without annotations and stages it in the chat box', async () => {
     const harness = createBrowserHarness()
     await startReadyTab(harness)
     const view = harness.views[0]!
@@ -431,26 +438,24 @@ describe('Browser annotation runtime', () => {
 
     fireEvent.click(sendButton())
     await waitFor(() => {
-      expect(harness.sessionPrompt).toHaveBeenCalledTimes(1)
+      expect(harness.inputActions.insertQuote).toHaveBeenCalledTimes(1)
     })
+    expect(harness.sessionPrompt).not.toHaveBeenCalled()
     expect(view.capturePage).toHaveBeenCalledTimes(1)
-    expect(harness.fileUpload.uploadImage).toHaveBeenCalledTimes(1)
-    const [content] = harness.sessionPrompt.mock.calls[0] as [
-      Array<{ type: string; receiptId?: string; text?: string }>,
-    ]
-    expect(content).toHaveLength(2)
-    expect(content[0]).toEqual({ type: 'file', receiptId: 'receipt-1' })
-    const text = content[1]?.text ?? ''
+    const { text, summary } = insertedQuote(harness)
+    expect(summary).toBeUndefined()
     expect(text).toContain('Browser feedback context (v1).')
     expect(text).toContain('Screenshot: attached for the current page (https://shop.example/checkout).')
     expect(text).toContain('Page: Shop page')
     expect(text).toContain('URL: https://shop.example/checkout')
     expect(text).not.toContain('Visual annotations:')
+    const files = harness.conversation.createDrafts.mock.calls[0]?.[1] as readonly File[]
+    expect(files.map((file) => file.name)).toEqual(['browser-annotator.png'])
+    expect(harness.inputActions.addAttachments).toHaveBeenCalledWith(['draft-1'])
     await waitFor(() => {
       expect(rootAttribute('data-screenshot-ready')).toBe('false')
-      screen.getByText('Sent to the session.')
+      expect(rootAttribute('data-feedback-open')).toBe('false')
     })
-    expect(capture.getAttribute('aria-pressed')).toBe('false')
   })
 
   it('clears a captured screenshot and reports capture failure', async () => {
@@ -495,17 +500,14 @@ describe('Browser annotation runtime', () => {
     expect(rootAttribute('data-screenshot-ready')).toBe('true')
     expect(view.capturePage).toHaveBeenCalledTimes(1)
 
-    fireEvent.change(promptInput(), { target: { value: 'Testing it' } })
     fireEvent.click(sendButton())
     await waitFor(() => {
-      expect(harness.sessionPrompt).toHaveBeenCalledTimes(1)
+      expect(harness.inputActions.insertQuote).toHaveBeenCalledTimes(1)
     })
+    expect(harness.sessionPrompt).not.toHaveBeenCalled()
     expect(view.capturePage).toHaveBeenCalledTimes(2)
-    const [content] = harness.sessionPrompt.mock.calls[0] as [
-      Array<{ type: string; receiptId?: string; text?: string }>,
-    ]
-    const text = content[1]?.text ?? ''
-    expect(text).toContain('User instruction:\nTesting it')
+    const { text } = insertedQuote(harness)
+    expect(text).toContain('Screenshot: attached for the current page')
     expect(text).toContain('1. Element selection')
     expect(text).toContain('Label: img "Sailing"')
   })
@@ -519,44 +521,60 @@ describe('Browser annotation runtime', () => {
       view.emitVisual(1)
     })
     await waitForCounts(1, 1)
-    fireEvent.change(promptInput(), { target: { value: 'Keep this instruction.' } })
     const marksBefore = view.setMarksCalls
     fireEvent.click(toolButton(CLEAR_ANNOTATIONS))
     await waitForCounts(0, 0)
     expect(view.visualClearCalls).toBe(1)
     expect(view.setMarksCalls).toBeGreaterThan(marksBefore)
-    expect(promptInput().value).toBe('Keep this instruction.')
     await waitFor(() => {
       expect((screen.getByRole('button', { name: CLEAR_ANNOTATIONS }) as HTMLButtonElement).disabled).toBe(true)
     })
   })
 
-  it('does not resend marks while the instruction changes', async () => {
+  it('clears pending selections and their marks when the toggle closes the overlay', async () => {
     const harness = createBrowserHarness()
     await startReadyTab(harness)
     const view = harness.views[0]!
     await selectViaUi(harness)
-    await waitFor(() => {
-      if (view.setMarksCalls === 0) throw new Error('waiting for selection marks')
-    })
-    const before = view.setMarksCalls
-    fireEvent.change(promptInput(), { target: { value: 'A new instruction' } })
-    await waitFor(() => {
-      expect(promptInput().value).toBe('A new instruction')
-    })
-    await act(async () => {
-      await new Promise((resolve) => window.setTimeout(resolve, 150))
-    })
-    expect(view.setMarksCalls).toBe(before)
-  })
+    expect(rootAttribute('data-selection-count')).toBe('1')
 
-  it('closes feedback mode with Escape while the prompt is focused', async () => {
-    const harness = createBrowserHarness()
-    await startReadyTab(harness)
-    await openFeedback(harness)
-    fireEvent.keyDown(promptInput(), { key: 'Escape' })
+    fireEvent.click(toggleButton())
     await waitFor(() => {
       expect(rootAttribute('data-feedback-open')).toBe('false')
+      expect(rootAttribute('data-selection-count')).toBe('0')
+    })
+    expect(view.armed).toBeNull()
+    await waitFor(() => {
+      const calls = view.executeJavaScript.mock.calls.map((call) => String(call[0]))
+      if (!calls.some((code) => code.includes('api.setMarks([])'))) throw new Error('waiting for cleared marks')
+    })
+
+    await openFeedback(harness)
+    expect(rootAttribute('data-selection-count')).toBe('0')
+  })
+
+  it('clears pending selections when the Close control is used', async () => {
+    const harness = createBrowserHarness()
+    await startReadyTab(harness)
+    await selectViaUi(harness)
+    expect(rootAttribute('data-selection-count')).toBe('1')
+    fireEvent.click(screen.getByRole('button', { name: CLOSE_OVERLAY }))
+    await waitFor(() => {
+      expect(rootAttribute('data-feedback-open')).toBe('false')
+      expect(harness.views[0]!.armed).toBeNull()
+      expect(rootAttribute('data-selection-count')).toBe('0')
+    })
+  })
+
+  it('closes feedback mode with Escape from the toolbar and clears selections', async () => {
+    const harness = createBrowserHarness()
+    await startReadyTab(harness)
+    await selectViaUi(harness)
+    expect(rootAttribute('data-selection-count')).toBe('1')
+    fireEvent.keyDown(screen.getByRole('toolbar', { name: 'Annotation tools' }), { key: 'Escape' })
+    await waitFor(() => {
+      expect(rootAttribute('data-feedback-open')).toBe('false')
+      expect(rootAttribute('data-selection-count')).toBe('0')
       expect(harness.views[0]!.armed).toBeNull()
     })
   })
@@ -845,7 +863,6 @@ describe('Browser annotation runtime', () => {
     })
     expect(screen.getByText('An agent requested a selection; choose an element or region on the page.')).toBeTruthy()
     expect(toolButton(DRAW).disabled).toBe(true)
-    expect(promptInput().disabled).toBe(true)
     expect((screen.getByRole('button', { name: CLOSE_OVERLAY }) as HTMLButtonElement).disabled).toBe(false)
 
     harness.views[0]!.queue.push(
@@ -1007,8 +1024,9 @@ describe('Browser annotation runtime', () => {
       await pending
     })
     await waitFor(() => {
-      expect(harness.sessionPrompt).toHaveBeenCalledTimes(1)
+      expect(harness.inputActions.insertQuote).toHaveBeenCalledTimes(1)
     })
+    expect(harness.sessionPrompt).not.toHaveBeenCalled()
     expect(tools.replies).toEqual([
       {
         v: 1,
@@ -1017,12 +1035,11 @@ describe('Browser annotation runtime', () => {
         error: expect.objectContaining({ code: 'cancelled' }),
       },
     ])
-    expect(harness.fileUpload.uploadImage).toHaveBeenCalledTimes(1)
+    expect(harness.inputActions.addAttachments).toHaveBeenCalledWith(['draft-1'])
     await waitFor(() => {
-      screen.getByText('Sent to the session.')
       expect(rootAttribute('data-selection-count')).toBe('0')
+      expect(rootAttribute('data-feedback-open')).toBe('false')
     })
-    expect(rootAttribute('data-feedback-open')).toBe('true')
     expect(screen.queryByText('An agent requested a selection; choose an element or region on the page.')).toBeNull()
   })
 

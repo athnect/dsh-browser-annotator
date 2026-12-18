@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Node engine floor is `>=24.15.0`; run commands with the bundled Node 24.22.3 (prepend `C:\Users\sures\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin` to PATH) because the PATH Node is 24.11.
+- Node engine floor is `>=24.15.0`; run commands with the bundled Node 24.22.3 from the workspace runtime (prepend its `node\bin` directory to PATH) because the PATH Node is 24.11.
 - No runtime dependencies, no network calls, no new permissions. Follow the repository runtime guards (no `fetch(`, `WebSocket`, remote URL literals in runtime files).
 - `LIMITS.maxCommentLength` is 2000; `LIMITS.maxItems` is 12; comments stay in `PendingSelection.comment`.
 - Keep `AGENT_API_VERSION` at 3 and the bridge envelope at v1 — only additive PageEvent type / AgentApi method.

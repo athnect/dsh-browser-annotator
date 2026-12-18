@@ -70,6 +70,19 @@
   var ACCENT_SOFT = "rgba(37, 99, 235, 0.12)";
   var ACCENT_FAINT = "rgba(37, 99, 235, 0.06)";
   var INK = "#111827";
+  function marksSignatureOf(marks) {
+    return marks.map(
+      (mark) => [
+        mark.order,
+        mark.scope,
+        mark.rect.x,
+        mark.rect.y,
+        mark.rect.width,
+        mark.rect.height,
+        mark.comment ?? ""
+      ].join(":")
+    ).join("|");
+  }
   function makeDiv(document2) {
     return document2.createElement("div");
   }
@@ -105,6 +118,7 @@
   }
   var Overlay = class {
     host;
+    onCommentCommit;
     visualLayer;
     marksLayer;
     shieldLayer;
@@ -113,7 +127,16 @@
     badge;
     hoverLayer;
     textInput = null;
-    constructor(document2) {
+    marks = [];
+    knownOrders = /* @__PURE__ */ new Set();
+    editingOrder = null;
+    editDraft = "";
+    editingTextarea = null;
+    editButtons = /* @__PURE__ */ new Map();
+    commentUiElements = [];
+    marksSignature = "";
+    constructor(document2, callbacks = {}) {
+      this.onCommentCommit = callbacks.onCommentCommit;
       this.host = makeDiv(document2);
       this.host.setAttribute("data-dsh-browser-annotator", "");
       this.host.setAttribute("data-mark-count", "0");
@@ -239,10 +262,213 @@
       for (const shield of this.shields) shield.style.pointerEvents = interactive ? "auto" : "none";
     }
     setMarks(marks) {
-      this.marksLayer.replaceChildren();
-      let count = 0;
+      const normalized = [];
       for (const mark of marks) {
         if (!Number.isFinite(mark.order) || !Number.isFinite(mark.rect.width) || !Number.isFinite(mark.rect.height)) continue;
+        if (!Number.isFinite(mark.rect.x) || !Number.isFinite(mark.rect.y)) continue;
+        if (mark.rect.width < 0 || mark.rect.height < 0) continue;
+        normalized.push({
+          ...mark,
+          comment: typeof mark.comment === "string" ? mark.comment.slice(0, LIMITS.maxCommentLength) : ""
+        });
+      }
+      const signature = marksSignatureOf(normalized);
+      if (signature === this.marksSignature) return;
+      const nextOrders = new Set(normalized.map((mark) => mark.order));
+      const newOrders = normalized.filter((mark) => !this.knownOrders.has(mark.order));
+      if (this.editingOrder !== null && !nextOrders.has(this.editingOrder)) {
+        this.editingOrder = null;
+        this.editDraft = "";
+      }
+      this.marks = normalized;
+      this.knownOrders = nextOrders;
+      this.marksSignature = signature;
+      if (this.editingOrder === null && newOrders.length > 0) {
+        const next = newOrders[newOrders.length - 1];
+        this.editingOrder = next.order;
+        this.editDraft = next.comment ?? "";
+      }
+      this.renderMarks();
+    }
+    commentAnchor(mark) {
+      const gap = 8;
+      const width = 248;
+      const scrollX = Number.isFinite(window.scrollX) ? window.scrollX : 0;
+      const viewWidth = Number.isFinite(window.innerWidth) ? window.innerWidth : 1024;
+      const viewportLeft = scrollX;
+      const viewportRight = scrollX + viewWidth;
+      const right = mark.rect.x + mark.rect.width + gap;
+      if (right + width <= viewportRight - 8) return { left: right, top: mark.rect.y };
+      const leftCandidate = mark.rect.x - gap - width;
+      if (leftCandidate >= viewportLeft + 8) return { left: leftCandidate, top: mark.rect.y };
+      return {
+        left: Math.max(viewportLeft + 8, Math.min(mark.rect.x, viewportRight - width - 8)),
+        top: mark.rect.y + mark.rect.height + gap
+      };
+    }
+    renderCommentUi(mark) {
+      const document2 = this.host.ownerDocument;
+      const anchor = this.commentAnchor(mark);
+      const wrap = makeDiv(document2);
+      wrap.style.position = "absolute";
+      wrap.style.left = `${anchor.left}px`;
+      wrap.style.top = `${anchor.top}px`;
+      wrap.style.maxWidth = "260px";
+      wrap.style.display = "flex";
+      wrap.style.alignItems = "flex-start";
+      wrap.style.gap = "4px";
+      wrap.style.pointerEvents = "auto";
+      wrap.style.fontFamily = FONT_FAMILY;
+      wrap.style.zIndex = "1";
+      if (this.editingOrder === mark.order) {
+        const editor = makeDiv(document2);
+        editor.style.display = "flex";
+        editor.style.alignItems = "flex-start";
+        editor.style.gap = "4px";
+        editor.style.width = "248px";
+        editor.style.boxSizing = "border-box";
+        editor.style.padding = "6px";
+        editor.style.border = `1px solid ${ACCENT}`;
+        editor.style.borderRadius = "10px";
+        editor.style.backgroundColor = "#ffffff";
+        editor.style.boxShadow = "0 6px 18px rgba(0, 0, 0, 0.25)";
+        const textarea = document2.createElement("textarea");
+        textarea.value = this.editDraft;
+        textarea.rows = 2;
+        textarea.maxLength = LIMITS.maxCommentLength;
+        textarea.placeholder = "Tell the agent what to change";
+        textarea.setAttribute("aria-label", `Comment for selection ${mark.order}`);
+        textarea.style.flex = "1 1 auto";
+        textarea.style.minWidth = "0";
+        textarea.style.width = "100%";
+        textarea.style.margin = "0";
+        textarea.style.padding = "2px";
+        textarea.style.border = "0";
+        textarea.style.outline = "none";
+        textarea.style.background = "transparent";
+        textarea.style.color = INK;
+        textarea.style.fontFamily = FONT_FAMILY;
+        textarea.style.fontSize = "13px";
+        textarea.style.lineHeight = "1.35";
+        textarea.style.maxHeight = "120px";
+        textarea.style.overflowY = "auto";
+        textarea.style.boxSizing = "border-box";
+        textarea.style.resize = "none";
+        const autoSize = () => {
+          textarea.style.height = "auto";
+          if (textarea.scrollHeight > 0) textarea.style.height = `${Math.min(textarea.scrollHeight, 120)}px`;
+        };
+        autoSize();
+        textarea.addEventListener("input", () => {
+          this.editDraft = textarea.value;
+          autoSize();
+        });
+        textarea.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            event.stopPropagation();
+            this.commitCommentEdit();
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            this.cancelCommentEdit();
+          }
+        });
+        const save = document2.createElement("button");
+        save.type = "button";
+        save.setAttribute("aria-label", "Save comment");
+        save.title = "Save comment";
+        save.textContent = "\u2713";
+        save.style.flex = "none";
+        save.style.width = "26px";
+        save.style.height = "26px";
+        save.style.padding = "0";
+        save.style.border = "0";
+        save.style.borderRadius = "50%";
+        save.style.background = ACCENT;
+        save.style.color = "#ffffff";
+        save.style.fontSize = "14px";
+        save.style.lineHeight = "26px";
+        save.style.cursor = "pointer";
+        save.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          this.commitCommentEdit();
+        });
+        editor.append(textarea, save);
+        wrap.appendChild(editor);
+        this.editingTextarea = textarea;
+      } else {
+        const comment = mark.comment ?? "";
+        if (comment !== "") {
+          const chip = makeDiv(document2);
+          chip.textContent = comment;
+          chip.style.maxWidth = "228px";
+          chip.style.maxHeight = "64px";
+          chip.style.overflow = "hidden";
+          chip.style.padding = "6px 8px";
+          chip.style.borderRadius = "8px";
+          chip.style.background = INK;
+          chip.style.color = "#ffffff";
+          chip.style.fontFamily = FONT_FAMILY;
+          chip.style.fontSize = "12px";
+          chip.style.lineHeight = "1.4";
+          chip.style.whiteSpace = "pre-wrap";
+          chip.style.wordBreak = "break-word";
+          chip.style.pointerEvents = "none";
+          chip.style.boxShadow = "0 2px 8px rgba(0, 0, 0, 0.25)";
+          wrap.appendChild(chip);
+        }
+        const edit = document2.createElement("button");
+        edit.type = "button";
+        edit.setAttribute("aria-label", "Edit comment");
+        edit.title = "Edit comment";
+        edit.style.flex = "none";
+        edit.style.width = "24px";
+        edit.style.height = "24px";
+        edit.style.padding = "0";
+        edit.style.display = "inline-flex";
+        edit.style.alignItems = "center";
+        edit.style.justifyContent = "center";
+        edit.style.border = `1px solid ${ACCENT}`;
+        edit.style.borderRadius = "6px";
+        edit.style.background = "#ffffff";
+        edit.style.color = ACCENT;
+        edit.style.cursor = "pointer";
+        edit.style.boxShadow = "0 2px 6px rgba(0, 0, 0, 0.2)";
+        const svg = document2.createElementNS(SVG_NS, "svg");
+        svg.setAttribute("width", "13");
+        svg.setAttribute("height", "13");
+        svg.setAttribute("viewBox", "0 0 20 20");
+        svg.setAttribute("fill", "none");
+        svg.setAttribute("aria-hidden", "true");
+        addSvg(document2, svg, "path", {
+          d: "m13.6 3.7 2.7 2.7-8.8 8.8-3.5.9.9-3.5z",
+          stroke: "currentColor",
+          "stroke-width": "1.6",
+          "stroke-linejoin": "round"
+        });
+        edit.appendChild(svg);
+        edit.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          this.beginCommentEdit(mark.order);
+        });
+        this.editButtons.set(mark.order, edit);
+        wrap.appendChild(edit);
+      }
+      this.commentUiElements.push(wrap);
+      this.marksLayer.appendChild(wrap);
+    }
+    renderMarks() {
+      const document2 = this.host.ownerDocument;
+      this.marksLayer.replaceChildren();
+      this.commentUiElements = [];
+      this.editButtons.clear();
+      this.editingTextarea = null;
+      let count = 0;
+      let commentCount = 0;
+      for (const mark of this.marks) {
         const box = makeDiv(this.host.ownerDocument);
         box.style.position = "absolute";
         box.style.left = `${mark.rect.x}px`;
@@ -275,8 +501,51 @@
         box.appendChild(pin);
         this.marksLayer.appendChild(box);
         count += 1;
+        if ((mark.comment ?? "") !== "") commentCount += 1;
+        this.renderCommentUi(mark);
       }
       this.host.setAttribute("data-mark-count", String(count));
+      this.host.setAttribute("data-comment-count", String(commentCount));
+      this.host.setAttribute("data-comment-editing", this.editingOrder === null ? "" : String(this.editingOrder));
+      const focused = this.editingTextarea;
+      focused?.focus({ preventScroll: true });
+    }
+    beginCommentEdit(order) {
+      const mark = this.marks.find((entry) => entry.order === order);
+      if (mark === void 0) return;
+      this.editingOrder = order;
+      this.editDraft = mark.comment ?? "";
+      this.renderMarks();
+    }
+    commitCommentEdit() {
+      if (this.editingOrder === null) return;
+      const order = this.editingOrder;
+      const comment = this.editDraft.trim().slice(0, LIMITS.maxCommentLength);
+      this.editingOrder = null;
+      this.editDraft = "";
+      this.marks = this.marks.map((mark) => mark.order === order ? { ...mark, comment } : mark);
+      this.marksSignature = marksSignatureOf(this.marks);
+      this.renderMarks();
+      this.onCommentCommit?.(order, comment);
+      this.editButtons.get(order)?.focus({ preventScroll: true });
+    }
+    cancelCommentEdit() {
+      if (this.editingOrder === null) return;
+      const order = this.editingOrder;
+      this.editingOrder = null;
+      this.editDraft = "";
+      this.renderMarks();
+      this.editButtons.get(order)?.focus({ preventScroll: true });
+    }
+    isEditingComment() {
+      return this.editingOrder !== null;
+    }
+    isCommentUiPoint(clientX, clientY) {
+      for (const element of this.commentUiElements) {
+        const rect = element.getBoundingClientRect();
+        if (clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom) return true;
+      }
+      return false;
     }
     clearMarks() {
       this.setMarks([]);
@@ -1671,7 +1940,8 @@
           y: rect.y,
           width: rect.width,
           height: rect.height
-        }
+        },
+        comment: typeof candidate.comment === "string" ? candidate.comment.slice(0, LIMITS.maxCommentLength) : ""
       });
     }
     return marks;
@@ -1686,7 +1956,11 @@
       }
     }
     for (const host of Array.from(document.querySelectorAll("[data-dsh-browser-annotator]"))) host.remove();
-    const overlay = new Overlay(document);
+    const overlay = new Overlay(document, {
+      onCommentCommit: (order, comment) => {
+        emit({ v: PROTOCOL_VERSION, type: "comment", order, comment });
+      }
+    });
     const toolSurface = createToolSurface({ overlay, pageInfo, toViewportRect, toDocumentRect });
     const queue = [];
     const disposers = [];
@@ -1917,6 +2191,8 @@
     }
     const onPointerDown = (event) => {
       if (!armed) return;
+      if (overlay.isCommentUiPoint(event.clientX, event.clientY)) return;
+      if (overlay.isEditingComment()) overlay.commitCommentEdit();
       if (textEditing !== null) {
         if (event.target === overlay.host) return;
         finishTextEditing(textEditing, true);
@@ -1955,6 +2231,10 @@
     const onPointerMove = (event) => {
       if (!armed) return;
       if (textEditing !== null) return;
+      if (overlay.isCommentUiPoint(event.clientX, event.clientY)) {
+        overlay.hideHover();
+        return;
+      }
       suppress(event);
       if (visualDrag !== null) {
         const point2 = documentPoint(event);
@@ -1996,6 +2276,7 @@
     };
     const onPointerUp = (event) => {
       if (!armed) return;
+      if (overlay.isCommentUiPoint(event.clientX, event.clientY)) return;
       if (textEditing !== null) return;
       suppress(event);
       if (event.button !== 0 && event.pointerType !== "touch") return;
@@ -2063,10 +2344,15 @@
       overlay.hideHover();
     };
     const onSuppressOnly = (event) => {
+      const point = event;
+      if (typeof point.clientX === "number" && typeof point.clientY === "number" && overlay.isCommentUiPoint(point.clientX, point.clientY)) {
+        return;
+      }
       if (textEditing !== null && event.target === overlay.host) return;
       if (armed) suppress(event);
     };
     const onKeyDown = (event) => {
+      if (overlay.isEditingComment()) return;
       if (textEditing !== null) {
         if (event.key === "Escape") {
           suppress(event);
@@ -2192,6 +2478,7 @@
       clearMarks,
       clearVisual,
       visualCount,
+      commitCommentEdit: () => overlay.commitCommentEdit(),
       drain,
       run: (commandJson) => {
         if (typeof commandJson !== "string" || commandJson.length > LIMITS.maxAgentRunLength) {

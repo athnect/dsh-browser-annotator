@@ -2,6 +2,23 @@
 
 All notable changes to Browser Annotator are recorded here. The project follows semantic versioning.
 
+## [Unreleased]
+
+### Added
+
+- Per-selection inline comment boxes in the page overlay: selecting an element or region opens a small comment editor beside its box, the highlight stays visible while typing, Enter/✓ saves, and the saved comment shows an edit (pencil) button that reopens the same box prefilled. Comments are stored on `PendingSelection.comment` (up to 2,000 characters) and stay the `User comment:` line in the feedback context.
+- Page-event envelope v1 adds `{ v: 1, type: "comment", order, comment }`; the page agent API adds `commitCommentEdit()` so an open edit can be committed before Send builds its payload. API version stays 3.
+
+### Fixed
+
+- Closing the feedback overlay with the arrow toggle, **Close**, or Escape now clears the pending selections, their comments and their boxes from the page. Reopening starts with no leftover selection boxes. Drawn marks and staged media keep their existing close behavior.
+
+### Changed
+
+- The global **Tell the agent what to change** prompt bubble is removed; per-selection comments are the user-authored text sent with feedback.
+- **Send** no longer calls the session prompt directly. It stages the feedback in the chat composer as a `Page selection` quote (`inputActions.insertQuote`) plus real screenshot/recording draft attachments (`conversation.createDrafts` + `inputActions.addAttachments`), clears the annotations, and closes the overlay. The user's own Send in the chat box delivers the message. A refused quote/attachment rolls the staged pieces back and keeps the batch for retry.
+- Composer staging replaced the old direct-upload prompt path; new failure messages cover composer/attachment/quote refusal.
+
 ## [0.3.0] - Unreleased
 
 ### Added

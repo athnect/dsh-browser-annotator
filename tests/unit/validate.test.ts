@@ -40,6 +40,25 @@ describe('parseAgentDrain', () => {
     expect(parseAgentDrain(JSON.stringify(events))).toEqual({ events, dropped: 0 })
   })
 
+  it('accepts bounded comment events for a selection order', () => {
+    const events = [
+      { v: 1, type: 'comment', order: 2, comment: 'Make it blue' },
+      { v: 1, type: 'comment', order: 0, comment: '' },
+    ]
+    expect(parseAgentDrain(JSON.stringify(events))).toEqual({ events, dropped: 0 })
+  })
+
+  it('rejects malformed comment events', () => {
+    const bad = [
+      { v: 1, type: 'comment', order: 2, comment: 'x', extra: true },
+      { v: 1, type: 'comment', order: -1, comment: 'x' },
+      { v: 1, type: 'comment', order: 1.5, comment: 'x' },
+      { v: 1, type: 'comment', order: 2, comment: 'x'.repeat(LIMITS.maxCommentLength + 1) },
+      { v: 1, type: 'comment', order: 2 },
+    ]
+    expect(parseAgentDrain(JSON.stringify(bad))).toEqual({ events: [], dropped: 5 })
+  })
+
   it('rejects invalid visual counts', () => {
     const bad = [
       { v: 1, type: 'visual', count: -1 },

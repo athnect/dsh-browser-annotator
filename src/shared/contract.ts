@@ -135,6 +135,7 @@ export interface SelectionMark {
   order: number
   scope: Scope
   rect: Rect
+  comment?: string
 }
 
 export interface VisualPoint {
@@ -151,6 +152,7 @@ export type PageEvent =
   | { v: 1; type: 'ready' }
   | { v: 1; type: 'pick'; selection: RawSelection }
   | { v: 1; type: 'visual'; count: number }
+  | { v: 1; type: 'comment'; order: number; comment: string }
   | { v: 1; type: 'cancel' }
   | { v: 1; type: 'error'; message: string }
 
@@ -163,6 +165,7 @@ export interface AgentApi {
   clearMarks(): void
   clearVisual(): void
   visualCount(): number
+  commitCommentEdit(): void
   drain(): string
   run(commandJson: string): string
 }

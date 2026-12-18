@@ -1,7 +1,7 @@
 # Inline per-selection comments, close clears selections, Send stages a chat draft
 
 Date: 2026-12-18
-Status: Approved — 2026-12-18
+Status: Implemented — 2026-12-18
 
 ## Intent
 

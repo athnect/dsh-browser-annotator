@@ -7,7 +7,7 @@ import {
 import { redactSecrets } from '../shared/redact'
 import { redactUrlForContext } from '../shared/url'
 import { COPY } from './copy'
-import type { FileUploadService, InputActions, PromptContentPart, SessionFace } from './dsh-types'
+import type { ConversationService, DraftAttachment, InputActions } from './dsh-types'
 
 export interface QuoteSummary {
   label: 'Page selection'
@@ -20,26 +20,25 @@ export type AddPromptResult =
   | { ok: true }
   | { ok: false; reason: 'empty' | 'context-too-large' | 'insert-unavailable' | 'insert-rejected' }
 
-export type SendFailure =
+export type StageFailure =
   | 'empty'
   | 'context-too-large'
-  | 'session-unavailable'
   | 'capture-failed'
-  | 'upload-failed'
-  | 'recording-upload-failed'
-  | 'send-failed'
+  | 'composer-unavailable'
+  | 'attachment-rejected'
+  | 'insert-rejected'
 
-export type SendResult = { ok: true } | { ok: false; reason: SendFailure }
+export type StageFeedbackResult = { ok: true } | { ok: false; reason: StageFailure }
 
-export interface SendToSessionOptions {
+export interface StageFeedbackOptions {
   items: readonly PendingSelection[]
   currentPageUrl: string
   pageTitle?: string
-  instruction?: string
   visualAnnotationCount?: number
   sessionId: string
-  session?: SessionFace
-  fileUpload?: FileUploadService
+  inputActions?: InputActions
+  conversation?: ConversationService
+  uploadImages: boolean
   includeScreenshot: boolean
   explicitScreenshot?: boolean
   captureScreenshot?: () => Promise<Blob | null | undefined>
@@ -49,7 +48,6 @@ export interface SendToSessionOptions {
     durationMs: number
     mimeType: string
   }
-  signal?: AbortSignal
 }
 
 function bodyLabel(count: number): string {
@@ -115,23 +113,29 @@ export function blobFromPngDataUrl(dataUrl: string): Blob {
   return new Blob([bytes], { type: 'image/png' })
 }
 
-export async function sendToSession(options: SendToSessionOptions): Promise<SendResult> {
+/**
+ * Stage feedback in the session's chat composer instead of sending it.
+ *
+ * The context text becomes one composer quote (compact summary, full text
+ * travels on send). Screenshot and recording become real composer draft
+ * attachments. A refusal at any step removes/releases what this call added;
+ * nothing is sent to the session until the user presses Send in the chat box.
+ */
+export async function stageFeedbackInComposer(options: StageFeedbackOptions): Promise<StageFeedbackResult> {
   const {
     items,
     currentPageUrl,
     pageTitle,
-    instruction: rawInstruction,
     visualAnnotationCount: rawVisualCount,
     sessionId,
-    session,
-    fileUpload,
+    inputActions,
+    conversation,
+    uploadImages,
     includeScreenshot,
     explicitScreenshot,
     captureScreenshot,
     recording,
-    signal,
   } = options
-  const instruction = (rawInstruction ?? '').trim()
   const visualAnnotationCount = rawVisualCount ?? 0
   const screenshotRequested = explicitScreenshot === true
   const recordingSummary: FeedbackRecordingInfo | undefined =
@@ -149,109 +153,143 @@ export async function sendToSession(options: SendToSessionOptions): Promise<Send
   ) {
     return { ok: false, reason: 'context-too-large' }
   }
-  if (instruction.length > LIMITS.maxFeedbackPromptLength) return { ok: false, reason: 'context-too-large' }
   if (
     items.length === 0 &&
     visualAnnotationCount === 0 &&
-    instruction === '' &&
     !screenshotRequested &&
     recording === undefined
   ) {
     return { ok: false, reason: 'empty' }
   }
-  const feedback =
-    instruction !== '' || visualAnnotationCount > 0 || screenshotRequested || recording !== undefined
-  let text: string
-  if (items.length === 0 && visualAnnotationCount === 0 && !screenshotRequested && recording === undefined) {
-    text = instruction
+
+  const feedback = visualAnnotationCount > 0 || screenshotRequested || recording !== undefined
+  let formatted
+  if (feedback) {
+    formatted = formatFeedbackContext({
+      items,
+      instruction: '',
+      visualAnnotationCount,
+      currentPageUrl,
+      pageTitle: pageTitle ?? '',
+      screenshotIncluded: includeScreenshot,
+      ...(recordingSummary === undefined ? {} : { recording: recordingSummary }),
+    })
   } else {
-    const formatted = feedback
-      ? formatFeedbackContext({
-          items,
-          instruction,
-          visualAnnotationCount,
-          currentPageUrl,
-          pageTitle: pageTitle ?? '',
-          screenshotIncluded: includeScreenshot,
-          ...(recordingSummary === undefined ? {} : { recording: recordingSummary }),
-        })
-      : formatSelectionContext(items, { screenshotIncluded: includeScreenshot, currentPageUrl })
-    if (!formatted.ok) return { ok: false, reason: 'context-too-large' }
-    text = formatted.text
+    formatted = formatSelectionContext(items, { screenshotIncluded: includeScreenshot, currentPageUrl })
   }
-  if (session === undefined) return { ok: false, reason: 'session-unavailable' }
+  if (!formatted.ok) return { ok: false, reason: 'context-too-large' }
+  const text = formatted.text
+
   if ((visualAnnotationCount > 0 || screenshotRequested) && !includeScreenshot) {
     return { ok: false, reason: 'capture-failed' }
   }
+  if (inputActions === undefined) return { ok: false, reason: 'composer-unavailable' }
 
-  const content: PromptContentPart[] = []
-  const attachScreenshot =
+  const needsScreenshot =
     includeScreenshot && (items.length > 0 || visualAnnotationCount > 0 || screenshotRequested)
-  if (attachScreenshot) {
-    if (captureScreenshot === undefined) return { ok: false, reason: 'capture-failed' }
-    let blob: Blob | null | undefined
+  if (needsScreenshot && captureScreenshot === undefined) return { ok: false, reason: 'capture-failed' }
+  if ((needsScreenshot || recording !== undefined) && conversation === undefined) {
+    return { ok: false, reason: 'composer-unavailable' }
+  }
+
+  let screenshotBlob: Blob | null | undefined
+  if (needsScreenshot) {
     try {
-      blob = await captureScreenshot()
+      screenshotBlob = await captureScreenshot!()
     } catch {
       return { ok: false, reason: 'capture-failed' }
     }
-    if (blob === undefined || blob === null) return { ok: false, reason: 'capture-failed' }
-    if (fileUpload === undefined) return { ok: false, reason: 'upload-failed' }
-
-    let uploaded: Awaited<ReturnType<FileUploadService['uploadImage']>>
-    try {
-      uploaded =
-        signal === undefined
-          ? await fileUpload.uploadImage(sessionId, blob, 'image/png', 'browser-annotator.png')
-          : await fileUpload.uploadImage(sessionId, blob, 'image/png', 'browser-annotator.png', signal)
-    } catch {
-      return { ok: false, reason: 'upload-failed' }
+    if (screenshotBlob === undefined || screenshotBlob === null) {
+      return { ok: false, reason: 'capture-failed' }
     }
-    if (!uploaded.ok || typeof uploaded.value?.receiptId !== 'string' || uploaded.value.receiptId === '') {
-      return { ok: false, reason: 'upload-failed' }
-    }
-    content.push({ type: 'file', receiptId: uploaded.value.receiptId })
   }
 
+  const files: File[] = []
+  if (screenshotBlob !== undefined && screenshotBlob !== null) {
+    files.push(new File([screenshotBlob], 'browser-annotator.png', { type: 'image/png' }))
+  }
   if (recording !== undefined) {
     if (
-      fileUpload === undefined ||
-      typeof fileUpload.upload !== 'function' ||
       typeof recording.mimeType !== 'string' ||
       recording.mimeType === '' ||
       !Number.isFinite(recording.durationMs) ||
       recording.durationMs < 0 ||
       recording.blob.size === 0
     ) {
-      return { ok: false, reason: 'recording-upload-failed' }
+      return { ok: false, reason: 'attachment-rejected' }
     }
     const name = recording.name ?? 'browser-recording.webm'
-    let uploaded: Awaited<ReturnType<NonNullable<FileUploadService['upload']>>>
+    files.push(new File([recording.blob], name, { type: recording.mimeType }))
+  }
+
+  let drafts: readonly DraftAttachment[] = []
+  if (files.length > 0) {
     try {
-      uploaded =
-        signal === undefined
-          ? await fileUpload.upload(sessionId, recording.blob, name)
-          : await fileUpload.upload(sessionId, recording.blob, name, signal)
+      drafts = conversation!.createDrafts(sessionId, files, uploadImages)
     } catch {
-      return { ok: false, reason: 'recording-upload-failed' }
+      return { ok: false, reason: 'attachment-rejected' }
     }
-    if (!uploaded.ok || typeof uploaded.value?.receiptId !== 'string' || uploaded.value.receiptId === '') {
-      return { ok: false, reason: 'recording-upload-failed' }
+    if (
+      !Array.isArray(drafts) ||
+      drafts.length !== files.length ||
+      drafts.some(
+        (draft) =>
+          draft === null ||
+          typeof draft !== 'object' ||
+          typeof draft.id !== 'string' ||
+          draft.id === '',
+      )
+    ) {
+      try {
+        if (Array.isArray(drafts)) conversation!.releaseDraftAttachments(drafts)
+      } catch {
+        // Best-effort cleanup of a malformed drafting result.
+      }
+      return { ok: false, reason: 'attachment-rejected' }
     }
-    content.push({ type: 'file', receiptId: uploaded.value.receiptId })
   }
 
-  const textPart: PromptContentPart = { type: 'text', text }
-  content.push(textPart)
+  const ids = drafts.map((draft) => draft.id)
+  if (ids.length > 0) {
+    let added = false
+    try {
+      added = inputActions.addAttachments(ids)
+    } catch {
+      added = false
+    }
+    if (!added) {
+      try {
+        conversation!.releaseDraftAttachments(drafts)
+      } catch {
+        // The composer state is unchanged; nothing else to roll back.
+      }
+      return { ok: false, reason: 'attachment-rejected' }
+    }
+  }
 
-  let result: { ok: boolean }
+  let inserted = false
   try {
-    result =
-      signal === undefined
-        ? await session.prompt(content, 'queue')
-        : await session.prompt(content, 'queue', signal)
+    inserted = inputActions.insertQuote(text, items.length > 0 ? buildQuoteSummary(items) : undefined)
   } catch {
-    return { ok: false, reason: 'send-failed' }
+    inserted = false
   }
-  return result?.ok === true ? { ok: true } : { ok: false, reason: 'send-failed' }
+  if (!inserted) {
+    for (const id of ids) {
+      try {
+        inputActions.removeAttachment(id)
+      } catch {
+        // Best-effort rollback of an attachment this call just appended.
+      }
+    }
+    if (drafts.length > 0) {
+      try {
+        conversation!.releaseDraftAttachments(drafts)
+      } catch {
+        // Best-effort rollback of drafts this call just created.
+      }
+    }
+    return { ok: false, reason: 'insert-rejected' }
+  }
+
+  return { ok: true }
 }

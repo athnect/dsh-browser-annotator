@@ -12,6 +12,22 @@ export interface QuoteSummary {
 
 export interface InputActions {
   insertQuote(text: string, summary?: QuoteSummary): boolean
+  addAttachments(ids: readonly string[]): boolean
+  removeAttachment(id: string): boolean
+}
+
+export interface DraftAttachment {
+  readonly id: string
+}
+
+export interface ConversationService {
+  createDrafts(
+    sessionId: string,
+    files: readonly File[],
+    uploadImages: boolean,
+  ): readonly DraftAttachment[]
+  releaseDraftAttachments(attachments: readonly DraftAttachment[]): void
+  releaseDraftAttachment(id: string): void
 }
 
 export type PromptContentPart =
@@ -24,6 +40,7 @@ export interface SessionFace {
     mode: 'queue',
     signal?: AbortSignal,
   ): Promise<{ ok: boolean }>
+  getSnapshot?(): { readonly subagent: unknown }
 }
 
 export interface SessionBinding {
@@ -88,6 +105,7 @@ export interface BrowserTabProps {
   useTabInfo: UseTabInfo
   useWorkspaces?: UseWorkspaces
   inputActions?: InputActions
+  conversation?: ConversationService
   t: Translate
   sessions: SessionsService
   fileUpload: FileUploadService
@@ -191,6 +209,7 @@ export interface DshClientContext {
   sidebarRight: SidebarRightService
   sessions: SessionsService
   fileUpload: FileUploadService
+  conversation: ConversationService
 }
 
 export interface DshClientPlugin {

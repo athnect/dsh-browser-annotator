@@ -148,7 +148,7 @@ function sanitizeMarks(value: unknown): SelectionMark[] {
   const marks: SelectionMark[] = []
   for (const entry of value.slice(0, LIMITS.maxItems)) {
     if (entry === null || typeof entry !== 'object') continue
-    const candidate = entry as { order?: unknown; scope?: unknown; rect?: unknown }
+    const candidate = entry as { order?: unknown; scope?: unknown; rect?: unknown; comment?: unknown }
     if (typeof candidate.order !== 'number' || !Number.isFinite(candidate.order) || candidate.order < 0) continue
     if (candidate.scope !== 'element' && candidate.scope !== 'region') continue
     if (candidate.rect === null || typeof candidate.rect !== 'object') continue
@@ -165,6 +165,7 @@ function sanitizeMarks(value: unknown): SelectionMark[] {
         width: rect.width as number,
         height: rect.height as number,
       },
+      comment: typeof candidate.comment === 'string' ? candidate.comment.slice(0, LIMITS.maxCommentLength) : '',
     })
   }
   return marks
@@ -182,7 +183,11 @@ export function installAgent(): InternalAgentApi {
   }
   for (const host of Array.from(document.querySelectorAll('[data-dsh-browser-annotator]'))) host.remove()
 
-  const overlay = new Overlay(document)
+  const overlay = new Overlay(document, {
+    onCommentCommit: (order, comment) => {
+      emit({ v: PROTOCOL_VERSION, type: 'comment', order, comment })
+    },
+  })
   const toolSurface = createToolSurface({ overlay, pageInfo, toViewportRect, toDocumentRect })
   const queue: PageEvent[] = []
   const disposers: Array<() => void> = []
@@ -447,6 +452,8 @@ export function installAgent(): InternalAgentApi {
 
   const onPointerDown = (event: PointerEvent): void => {
     if (!armed) return
+    if (overlay.isCommentUiPoint(event.clientX, event.clientY)) return
+    if (overlay.isEditingComment()) overlay.commitCommentEdit()
     if (textEditing !== null) {
       if (event.target === overlay.host) return
       finishTextEditing(textEditing, true)
@@ -489,6 +496,10 @@ export function installAgent(): InternalAgentApi {
   const onPointerMove = (event: PointerEvent): void => {
     if (!armed) return
     if (textEditing !== null) return
+    if (overlay.isCommentUiPoint(event.clientX, event.clientY)) {
+      overlay.hideHover()
+      return
+    }
     suppress(event)
     if (visualDrag !== null) {
       const point = documentPoint(event)
@@ -534,6 +545,7 @@ export function installAgent(): InternalAgentApi {
 
   const onPointerUp = (event: PointerEvent): void => {
     if (!armed) return
+    if (overlay.isCommentUiPoint(event.clientX, event.clientY)) return
     if (textEditing !== null) return
     suppress(event)
     if (event.button !== 0 && event.pointerType !== 'touch') return
@@ -608,11 +620,16 @@ export function installAgent(): InternalAgentApi {
   }
 
   const onSuppressOnly = (event: Event): void => {
+    const point = event as MouseEvent
+    if (typeof point.clientX === 'number' && typeof point.clientY === 'number' && overlay.isCommentUiPoint(point.clientX, point.clientY)) {
+      return
+    }
     if (textEditing !== null && event.target === overlay.host) return
     if (armed) suppress(event)
   }
 
   const onKeyDown = (event: KeyboardEvent): void => {
+    if (overlay.isEditingComment()) return
     if (textEditing !== null) {
       if (event.key === 'Escape') {
         suppress(event)
@@ -754,6 +771,7 @@ export function installAgent(): InternalAgentApi {
     clearMarks,
     clearVisual,
     visualCount,
+    commitCommentEdit: () => overlay.commitCommentEdit(),
     drain,
     run: (commandJson: string): string => {
       if (typeof commandJson !== 'string' || commandJson.length > LIMITS.maxAgentRunLength) {

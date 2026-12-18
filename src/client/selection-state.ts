@@ -64,5 +64,6 @@ export function marksForUrl(batch: SelectionBatch, url: string): SelectionMark[]
       order: item.order,
       scope: item.scope,
       rect: { ...item.documentRect },
+      comment: item.comment,
     }))
 }
